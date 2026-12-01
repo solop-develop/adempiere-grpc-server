@@ -25,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.adempiere.core.domains.models.I_AD_Element;
 import org.adempiere.core.domains.models.I_AD_Image;
 import org.adempiere.core.domains.models.I_AD_Reference;
 import org.adempiere.core.domains.models.I_C_Location;
@@ -766,12 +767,20 @@ public class ReferenceUtil {
 	}
 
 	/**
-	 * Get Query with UUID
+	 * Get Query with UUID, only when the table has the UUID column
+	 * (a view registered as table can have no UUID)
 	 * @param tableName
 	 * @param query
 	 * @return
 	 */
 	public static String getQueryWithUuid(String tableName, String query) {
+		if (Util.isEmpty(tableName, true) || Util.isEmpty(query, true)) {
+			return query;
+		}
+		MTable table = MTable.get(Env.getCtx(), tableName);
+		if (table == null || table.getColumn(I_AD_Element.COLUMNNAME_UUID) == null) {
+			return query;
+		}
 		Matcher matcherFrom = Pattern.compile(
 			"\\s+(FROM)\\s+(" + tableName + ")",
 			Pattern.CASE_INSENSITIVE | Pattern.DOTALL
