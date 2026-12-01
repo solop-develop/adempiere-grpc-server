@@ -25,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.adempiere.core.domains.models.I_AD_Element;
 import org.adempiere.core.domains.models.I_AD_Image;
 import org.adempiere.core.domains.models.I_AD_Reference;
 import org.adempiere.core.domains.models.I_C_Location;
@@ -38,6 +39,7 @@ import org.compiere.model.MLookupInfo;
 import org.compiere.model.MTable;
 import org.compiere.model.MValRule;
 import org.adempiere.core.domains.models.X_AD_Reference;
+import org.compiere.util.CLogger;
 import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
@@ -55,6 +57,8 @@ import org.spin.util.AttachmentUtil;
 public class ReferenceUtil {
 	/**	Instance	*/
 	private static ReferenceUtil instance = null;
+
+	private static CLogger log = CLogger.getCLogger(ReferenceUtil.class);
 	/**	Context	*/
 	private Properties context;
 	/**	Local cache	*/
@@ -766,12 +770,25 @@ public class ReferenceUtil {
 	}
 
 	/**
-	 * Get Query with UUID
+	 * Get Query with UUID, only when the table has the UUID column
+	 * (a view registered as table can have no UUID)
 	 * @param tableName
 	 * @param query
 	 * @return
 	 */
 	public static String getQueryWithUuid(String tableName, String query) {
+		if (Util.isEmpty(tableName, true) || Util.isEmpty(query, true)) {
+			return query;
+		}
+		MTable table = MTable.get(Env.getCtx(), tableName);
+		if (table == null || table.getAD_Table_ID() <= 0) {
+			log.warning("Table " + tableName + " not found, lookup query without UUID");
+			return query;
+		}
+		if (table.getColumn(I_AD_Element.COLUMNNAME_UUID) == null) {
+			log.warning("Table " + tableName + " without UUID column, lookup items will have empty uuid");
+			return query;
+		}
 		Matcher matcherFrom = Pattern.compile(
 			"\\s+(FROM)\\s+(" + tableName + ")",
 			Pattern.CASE_INSENSITIVE | Pattern.DOTALL
