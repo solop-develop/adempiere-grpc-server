@@ -25,6 +25,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
+import org.adempiere.core.domains.models.I_AD_Element;
 import org.adempiere.core.domains.models.I_AD_Image;
 import org.adempiere.core.domains.models.I_AD_Reference;
 import org.adempiere.core.domains.models.I_C_Location;
@@ -38,6 +39,8 @@ import org.compiere.model.MLookupInfo;
 import org.compiere.model.MTable;
 import org.compiere.model.MValRule;
 import org.adempiere.core.domains.models.X_AD_Reference;
+import org.compiere.util.CLogger;
+import org.compiere.util.DB;
 import org.compiere.util.DisplayType;
 import org.compiere.util.Env;
 import org.compiere.util.Language;
@@ -54,6 +57,8 @@ import org.spin.util.AttachmentUtil;
 public class ReferenceUtil {
 	/**	Instance	*/
 	private static ReferenceUtil instance = null;
+
+	private static CLogger log = CLogger.getCLogger(ReferenceUtil.class);
 	/**	Context	*/
 	private Properties context;
 	/**	Local cache	*/
@@ -127,6 +132,48 @@ public class ReferenceUtil {
 		}
 
 		return false;
+	}
+
+	/**
+	 * Is the display column of a table reference shown by its display type instead of its raw value:
+	 * the key (ID) or a lookup as identifiers, a date or a non integer number formatted, a list as its name.
+	 * Text, integer, yes-no and virtual display columns keep the join with the raw column.
+	 * @param context
+	 * @param tableName reference table
+	 * @param displayColumnName reference display column
+	 * @return true to use the embedded lookup of the reference
+	 */
+	private static boolean isDisplayColumnShownByType(Properties context, String tableName, String displayColumnName) {
+		MTable table = MTable.get(context, tableName);
+		if (table == null || table.getAD_Table_ID() <= 0) {
+			return false;
+		}
+		MColumn column = table.getColumn(displayColumnName);
+		if (column == null || column.getAD_Column_ID() <= 0 || !Util.isEmpty(column.getColumnSQL(), true)) {
+			return false;
+		}
+		final int displayType = column.getAD_Reference_ID();
+		return DisplayType.isDate(displayType)
+			|| (DisplayType.isNumeric(displayType) && displayType != DisplayType.Integer)
+			|| DisplayType.List == displayType
+			|| DisplayType.ID == displayType
+			|| DisplayType.Table == displayType
+			|| DisplayType.TableDir == displayType
+			|| DisplayType.Search == displayType;
+	}
+
+	/**
+	 * Display SQL of a table reference (AD_Ref_Table.DisplaySQL), written over the reference table name; null when it
+	 * has none or it is displayed by identifiers (the Display SQL is ignored then)
+	 * @param referenceValueId table reference
+	 * @return SQL expression or null
+	 */
+	private static String getTableReferenceDisplaySQL(int referenceValueId) {
+		return DB.getSQLValueString(null,
+			"SELECT DisplaySQL FROM AD_Ref_Table WHERE AD_Reference_ID = ? AND IsActive = 'Y'"
+				+ " AND COALESCE(IsDisplayIdentifier, 'N') = 'N'",
+			referenceValueId
+		);
 	}
 
 	public static int overwriteDisplayType(int displayTypeId, int referenceValueId) {
@@ -313,8 +360,31 @@ public class ReferenceUtil {
 			}
 
 			String displayColumn = lookupInfo.DisplayColumn;
-			if (Util.isEmpty(displayColumn, true)) {
-				// Parent recursive columns
+			// Table reference with a Display SQL (an expression over the reference table, as the lookup of the
+			// field shows it): correlated sub query, a join with the raw display column would show other value
+			if (referenceValueId > 0
+				&& (DisplayType.Table == referenceId || DisplayType.Search == referenceId)
+				&& !Util.isEmpty(lookupInfo.TableName, true)
+				&& !lookupInfo.TableName.equalsIgnoreCase(tableName)) {
+				String displaySQL = getTableReferenceDisplaySQL(referenceValueId);
+				if (!Util.isEmpty(displaySQL, true)) {
+					String baseColumn = columnName.trim().startsWith("(") ? columnName : tableName + "." + columnName;
+					// Wrapped as MLookupFactory.getLookup_Table does: some Display SQL rely on it
+					// (e.g. "C_Order.DocumentNo,'-1') ||'_'|| NVL(...)")
+					displayColumn = "(SELECT NVL(" + displaySQL + ",'-1')"
+						+ " FROM " + lookupInfo.TableName
+						+ " WHERE " + lookupInfo.KeyColumn + " = " + baseColumn + ")";
+					referenceInfo.setDisplayColumnValue(displayColumn);
+					referenceInfo.setHasJoinValue(false);
+					return referenceInfo;
+				}
+			}
+			// Parent recursive columns, or table reference whose display column is shown by
+			// its type (ID, lookup, date, number, list) as the embedded lookup does
+			if (Util.isEmpty(displayColumn, true)
+				|| (referenceValueId > 0
+					&& (DisplayType.Table == referenceId || DisplayType.Search == referenceId)
+					&& isDisplayColumnShownByType(context, lookupInfo.TableName, displayColumn))) {
 				displayColumn = "(" + MLookupFactory.getLookup_TableEmbed(languageValue, columnName, tableName, referenceValueId) + ")";
 				referenceInfo.setDisplayColumnValue(displayColumn);
 				referenceInfo.setHasJoinValue(false);
@@ -700,12 +770,25 @@ public class ReferenceUtil {
 	}
 
 	/**
-	 * Get Query with UUID
+	 * Get Query with UUID, only when the table has the UUID column
+	 * (a view registered as table can have no UUID)
 	 * @param tableName
 	 * @param query
 	 * @return
 	 */
 	public static String getQueryWithUuid(String tableName, String query) {
+		if (Util.isEmpty(tableName, true) || Util.isEmpty(query, true)) {
+			return query;
+		}
+		MTable table = MTable.get(Env.getCtx(), tableName);
+		if (table == null || table.getAD_Table_ID() <= 0) {
+			log.warning("Table " + tableName + " not found, lookup query without UUID");
+			return query;
+		}
+		if (table.getColumn(I_AD_Element.COLUMNNAME_UUID) == null) {
+			log.warning("Table " + tableName + " without UUID column, lookup items will have empty uuid");
+			return query;
+		}
 		Matcher matcherFrom = Pattern.compile(
 			"\\s+(FROM)\\s+(" + tableName + ")",
 			Pattern.CASE_INSENSITIVE | Pattern.DOTALL
