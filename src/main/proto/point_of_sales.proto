@@ -2627,6 +2627,7 @@ message Order {
 	string manual_invoice_document_no = 36;
 	string manual_shipment_document_no = 37;
 	string manual_movement_document_no = 38;
+	string fiscal_comment = 39; // SP013_FiscalComment
 }
 message GetOrderRequest {
 	int32 id = 1;
@@ -2647,6 +2648,7 @@ message UpdateOrderRequest {
 	int32 sales_representative_id = 12;
 	int32 discount_schema_id = 13;
 	int32 payment_method_id = 14; // to discount rate by payment method
+	optional string fiscal_comment = 15; // SP013_FiscalComment
 }
 message DeleteOrderRequest {
 	int32 id = 1;

@@ -85,6 +85,8 @@ public class ReturnSalesOrder {
 			}
 			if(!Util.isEmpty(description)) {
 				targetOrder.setDescription(description);
+				//	The remarks entered by the user also go to the fiscal comment (credit memo)
+				targetOrder.set_ValueOfColumn("SP013_FiscalComment", description);
 			}
 			targetOrder.saveEx();
 			if(copyLines) {
