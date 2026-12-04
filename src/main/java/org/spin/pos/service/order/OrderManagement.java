@@ -928,6 +928,13 @@ public class OrderManagement {
 	 * @return
 	 */
 	public static MOrderLine updateOrderLine(String transactionName, MPOS pos, int orderLineId, BigDecimal quantity, BigDecimal price, BigDecimal discountRate, boolean isAddQuantity, int warehouseId, int unitOfMeasureId) {
+		return updateOrderLine(transactionName, pos, orderLineId, quantity, price, discountRate, isAddQuantity, warehouseId, unitOfMeasureId, null);
+	}
+
+	/**
+	 * Update order line, a null description keeps the current one
+	 */
+	public static MOrderLine updateOrderLine(String transactionName, MPOS pos, int orderLineId, BigDecimal quantity, BigDecimal price, BigDecimal discountRate, boolean isAddQuantity, int warehouseId, int unitOfMeasureId, String description) {
 		if(orderLineId <= 0) {
 			throw new AdempiereException("@FillMandatory@ @C_OrderLine_ID@");
 		}
@@ -1008,6 +1015,9 @@ public class OrderManagement {
 		}
 		//	Validate UOM
 		OrderUtil.updateUomAndQuantity(orderLine, unitOfMeasureId, quantityToChange);
+		if(description != null) {
+			orderLine.setDescription(description);
+		}
 		//	Set values
 		orderLine.setTax();
 		orderLine.saveEx(transactionName);
