@@ -277,6 +277,12 @@ service Store {
 			get: "/point-of-sales/{pos_id}/payment-methods"
 		};
 	}
+	// List Installment Options of Payment Method
+	rpc ListInstallmentOptions(ListInstallmentOptionsRequest) returns (ListInstallmentOptionsResponse) {
+		option (google.api.http) = {
+			get: "/point-of-sales/{pos_id}/payment-methods/{payment_method_id}/installment-options"
+		};
+	}
 
 	//	List of Available Price List
 	rpc ListAvailablePriceList(ListAvailablePriceListRequest) returns (ListAvailablePriceListResponse) {
@@ -1791,6 +1797,33 @@ message PaymentMethod {
 	string description = 4;
 	string tender_type = 5;
 	bool is_active = 6;
+	bool is_allow_installments = 7;
+	int32 installment_group_id = 8;
+}
+//	Installment Option of Installment Group
+message InstallmentOption {
+	int32 id = 1;
+	string value = 2;
+	string name = 3;
+	int32 installments = 4;
+	int32 installment_plan = 5;
+	int32 installment_group_id = 6;
+}
+message ListInstallmentOptionsRequest {
+	string filters = 1;
+	string sort_by = 2;
+	repeated string group_columns = 3;
+	repeated string select_columns = 4;
+	int32 page_size = 5;
+	string page_token = 6;
+	string search_value = 7;
+	int32 pos_id = 8;
+	int32 payment_method_id = 9;
+}
+message ListInstallmentOptionsResponse {
+	int64 record_count = 1;
+	repeated InstallmentOption installment_options = 2;
+	string next_page_token = 3;
 }
 message AvailablePaymentMethod {
 	int32 id = 1;
@@ -2293,6 +2326,7 @@ message Payment {
 	optional CreditCardType credit_card_type = 35;
 	int32 card_provider_id = 36;
 	int32 card_id = 37;
+	InstallmentOption installment_option = 38;
 }
 //	Create Payment
 message CreatePaymentRequest {
@@ -2323,6 +2357,7 @@ message CreatePaymentRequest {
 	optional int32 credit_card_expirity_year = 25;
 	int32 card_provider_id = 26;
 	int32 card_id = 27;
+	int32 installment_option_id = 28;
 }
 message UpdatePaymentRequest {
 	int32 pos_id = 1;
@@ -2345,6 +2380,7 @@ message UpdatePaymentRequest {
 	optional int32 credit_card_expirity_year = 18;
 	int32 card_provider_id = 19;
 	int32 card_id = 20;
+	int32 installment_option_id = 21;
 }
 message DeletePaymentRequest {
 	int32 id = 1;
