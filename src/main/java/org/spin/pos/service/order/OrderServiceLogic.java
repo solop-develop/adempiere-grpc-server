@@ -118,10 +118,6 @@ public class OrderServiceLogic {
 			if(!Util.isEmpty(request.getDescription())) {
 				salesOrder.setDescription(request.getDescription());
 			}
-			//	Fiscal Comment (SP013), an empty value clears it
-			if(request.hasFiscalComment()) {
-				salesOrder.set_ValueOfColumn("SP013_FiscalComment", request.getFiscalComment());
-			}
 			//	Campaign
 			int campaignId = request.getCampaignId();
 			if(campaignId > 0 && campaignId != salesOrder.getC_Campaign_ID()) {

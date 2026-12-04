@@ -71,8 +71,6 @@ public class ReverseSalesTransaction {
 				returnOrder = RMAUtil.copyRMAFromOrder(pos, sourceOrder, transactionName);
 				if(!Util.isEmpty(description, true)) {
 					returnOrder.setDescription(description);
-					//	The remarks entered by the user also go to the fiscal comment (credit memo)
-					returnOrder.set_ValueOfColumn("SP013_FiscalComment", description);
 				} else {
 					returnOrder.setDescription(sourceOrder.getDocumentNo());
 				}
