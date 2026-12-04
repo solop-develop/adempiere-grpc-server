@@ -629,6 +629,37 @@ public class ReportManagement extends ReportManagementImplBase {
 			throw new AdempiereException("@AccessCannotReport@");
 		}
 
+		//	Class-based report without print format / report view: it resolves its own output on run
+		if (!Util.isEmpty(process.getClassname(), true)
+				&& process.getAD_PrintFormat_ID() <= 0
+				&& process.getAD_ReportView_ID() <= 0
+				&& request.getPrintFormatId() <= 0
+				&& request.getReportViewId() <= 0) {
+			ReportOutput.Builder classOutputBuilder = ReportOutput.newBuilder()
+				.setReportType(
+					TextManager.getValidString(request.getReportType())
+				)
+				.setIsDirectPrint(
+					process.isDirectPrint()
+				)
+				.setName(
+					TextManager.getValidString(process.getName())
+				)
+				.setDescription(
+					TextManager.getValidString(process.getDescription())
+				)
+			;
+			if (request.getProcessInstanceId() > 0) {
+				MPInstance classInstance = new MPInstance(Env.getCtx(), request.getProcessInstanceId(), null);
+				classOutputBuilder.setId(classInstance.getAD_PInstance_ID())
+					.setUuid(
+						TextManager.getValidString(classInstance.getUUID())
+					)
+				;
+			}
+			return classOutputBuilder;
+		}
+
 		if(Util.isEmpty(request.getTableName(), true)) {
 			throw new AdempiereException("@FillMandatory@ @TableName@");
 		}
