@@ -2574,7 +2574,7 @@ public class PointOfSalesForm extends StoreImplBase {
 				NumberManager.getBigDecimalFromString(
 					request.getQuantity()
 				),
-				request.getDescription()
+				request.hasDescription() ? request.getDescription() : null
 			);
 			RMALine.Builder returnLine = RMAConvertUtil.convertRMALine(rmaLine);
 			responseObserver.onNext(returnLine.build());
