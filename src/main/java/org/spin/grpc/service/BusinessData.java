@@ -572,8 +572,9 @@ public class BusinessData extends BusinessDataImplBase {
 		if(value == null) {
 			return null;
 		}
-		//	Get from S3
-		if(displayTypeId == DisplayType.FileName || displayTypeId == DisplayType.FilePath || displayTypeId == DisplayType.FilePathOrName) {
+		//	Get from S3, only files (File Name and File Path or Name).
+		//	File Path is a folder of the server where the process writes, it is not uploaded.
+		if(displayTypeId == DisplayType.FileName || displayTypeId == DisplayType.FilePathOrName) {
 			//	Push to S3
 			if(!String.class.isAssignableFrom(value.getClass())) {
 				return null;
