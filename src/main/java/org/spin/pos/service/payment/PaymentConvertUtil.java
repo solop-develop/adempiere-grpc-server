@@ -240,6 +240,12 @@ public class PaymentConvertUtil {
 			.setIsActive(
 				paymentMethod.isActive()
 			)
+			.setIsAllowInstallments(
+				InstallmentManagement.isAllowInstallments(paymentMethod)
+			)
+			.setInstallmentGroupId(
+				InstallmentManagement.getInstallmentGroupId(paymentMethod)
+			)
 		;
 
 		return paymentMethodBuilder;
@@ -499,6 +505,9 @@ public class PaymentConvertUtil {
 				)
 			)
 			.setPaymentMethod(paymentMethodBuilder)
+			.setInstallmentOption(
+				InstallmentManagement.convertInstallmentOption(payment)
+			)
 			.setCreditCardType(
 				convertCreditCardType(
 					payment.getCreditCardType()

@@ -31,6 +31,7 @@ import org.spin.base.util.ConvertUtil;
 import org.spin.pos.service.order.OrderManagement;
 import org.spin.pos.service.order.OrderUtil;
 import org.spin.pos.service.payment.GiftCardManagement;
+import org.spin.pos.service.payment.InstallmentManagement;
 import org.spin.pos.service.payment.PaymentManagement;
 import org.spin.pos.service.pos.POS;
 import org.spin.pos.util.ColumnsAdded;
@@ -268,6 +269,8 @@ public class CollectingManagement {
 			payment.setDocumentNo(request.getReferenceNo());
 			payment.addDescription(request.getReferenceNo());
 		}
+		//	Installment Option (Cuotas)
+		InstallmentManagement.setInstallmentOption(payment, request.getInstallmentOptionId(), transactionName);
 		CashUtil.setCurrentDate(payment);
 		if(Util.isEmpty(payment.getDocumentNo(), true)) {
 			String value = DB.getDocumentNo(payment.getC_DocType_ID(), transactionName, false, payment);

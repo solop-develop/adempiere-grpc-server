@@ -114,13 +114,19 @@ public class ReturnSalesOrder {
 			if(sourcerOrderLine.getC_OrderLine_ID() <= 0) {
 				throw new AdempiereException("@" + ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID + "@ @NotFound@");
 			}
-			BigDecimal returnableQuantity = RMAUtil.getReturnableSourceQuantity(sourcerOrderLine, transactionName);
-			BigDecimal availableQuantity = RMAUtil.getAvailableQuantityForReturn(sourcerOrderLine.getC_OrderLine_ID(), rmaLineId, returnableQuantity, quantity);
-			if(availableQuantity.compareTo(Env.ZERO) > 0) {
-				//	Update order quantity
-				OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
-			} else {
-				throw new AdempiereException("@QtyInsufficient@");
+			if(quantity != null) {
+				BigDecimal returnableQuantity = RMAUtil.getReturnableSourceQuantity(sourcerOrderLine, transactionName);
+				BigDecimal availableQuantity = RMAUtil.getAvailableQuantityForReturn(sourcerOrderLine.getC_OrderLine_ID(), rmaLineId, returnableQuantity, quantity);
+				if(availableQuantity.compareTo(Env.ZERO) > 0) {
+					//	Update order quantity
+					OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
+				} else {
+					throw new AdempiereException("@QtyInsufficient@");
+				}
+			}
+			if(descrption != null) {
+				rmaLine.setDescription(descrption);
+				rmaLine.saveEx(transactionName);
 			}
 			returnOrderReference.set(rmaLine);
 		});
