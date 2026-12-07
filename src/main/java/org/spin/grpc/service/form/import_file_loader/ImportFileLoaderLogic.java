@@ -333,7 +333,13 @@ public class ImportFileLoaderLogic {
 		int count = 0;
 		int totalRows = 0;
 		int importedRows = 0;
+		boolean isSkipHeader = request.getIsSkipHeader();
 		while ((s = in.readLine()) != null) {
+			if (isSkipHeader) {
+				// ignore the first line (header) and read the data from the next one
+				isSkipHeader = false;
+				continue;
+			}
 			data.add(s);
 			count++;
 			totalRows++;

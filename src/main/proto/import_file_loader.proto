@@ -217,6 +217,8 @@ message SaveRecordsRequest {
 	bool is_process = 4;
 	int32 process_id = 5;
 	google.protobuf.Struct parameters = 6;
+	// skip the first line (header) of the file
+	bool is_skip_header = 7;
 }
 
 message SaveRecordsResponse {
