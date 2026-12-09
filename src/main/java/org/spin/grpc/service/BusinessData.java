@@ -15,8 +15,6 @@
 package org.spin.grpc.service;
 
 import java.io.*;
-import java.nio.file.Files;
-import java.nio.file.StandardCopyOption;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -43,6 +41,7 @@ import org.compiere.process.DocAction;
 import org.compiere.process.ProcessInfo;
 import org.compiere.util.*;
 import org.eevolution.services.dsl.ProcessBuilder;
+import org.spin.eca62.util.ResourceFileResolver;
 import org.spin.backend.grpc.common.BusinessDataGrpc.BusinessDataImplBase;
 import org.spin.backend.grpc.common.CreateEntityRequest;
 import org.spin.backend.grpc.common.DeleteEntitiesBatchRequest;
@@ -66,10 +65,7 @@ import org.spin.base.workflow.WorkflowUtil;
 import org.spin.dictionary.util.BrowserUtil;
 import org.spin.dictionary.util.DictionaryUtil;
 import org.spin.dictionary.util.WindowUtil;
-import org.spin.eca62.support.IS3;
-import org.spin.eca62.support.ResourceMetadata;
 import org.spin.grpc.service.ui.BrowserLogic;
-import org.spin.model.MADAppRegistration;
 import org.spin.service.grpc.authentication.SessionManager;
 import org.spin.service.grpc.util.base.RecordUtil;
 // import org.spin.service.grpc.util.db.CountUtil;
@@ -85,8 +81,6 @@ import com.google.protobuf.Value;
 
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
-import org.spin.util.support.AppSupportHandler;
-import org.spin.util.support.IAppSupport;
 
 /**
  * https://itnext.io/customizing-grpc-generated-code-5909a2551ca1
@@ -392,129 +386,136 @@ public class BusinessData extends BusinessDataImplBase {
 		}
 
 		//	get document action
-		String documentAction = null;
-		//	Parameters
-		Map<String, Value> parametersList = new HashMap<String, Value>();
-		parametersList.putAll(request.getParameters().getFieldsMap());
-		if(request.getParameters().getFieldsCount() > 0) {
-			List<Entry<String, Value>> parametersListWithoutRange = parametersList
-				.entrySet()
-				.parallelStream()
-				.filter(parameterValue -> {
-					return !parameterValue.getKey().endsWith("_To");
-				})
-				.collect(Collectors.toList())
-			;
-			for(Entry<String, Value> parameter : parametersListWithoutRange) {
-				final String columnName = parameter.getKey();
-				final String columnNameTo = columnName + "_To";
-				int displayTypeId = -1;
-				boolean isMandatory = false;
-				boolean isRange = false;
-				MProcessPara processParameter = new Query(
-					Env.getCtx(),
-					I_AD_Process_Para.Table_Name,
-					"AD_Process_ID = ? AND (ColumnName = ? OR ColumnName = ?)",
-					null
-				)
-					.setParameters(process.getAD_Process_ID(), columnName, columnNameTo)
-					.first()
-				;
-				if (processParameter != null) {
-					// TODO: validate null or `AD_PInstance` and `Record_ID` columns to break
-					displayTypeId = processParameter.getAD_Reference_ID();
-					isMandatory = processParameter.isMandatory();
-					isRange = processParameter.isRange();
-				}
-
-				Object value = null;
-				if (displayTypeId > 0) {
-					value = ValueManager.getObjectFromProtoValue(
-						parameter.getValue(),
-						displayTypeId
-					);
-				} else {
-					value = ValueManager.getObjectFromProtoValue(
-						parameter.getValue()
-					);
-				}
-				//	For Document Action
-				if(value != null && columnName.equals(I_C_Order.COLUMNNAME_DocAction)) {
-					documentAction = TextManager.getStringFromObject(value);
-				}
-
-				if (!isRange) {
-					if (isMandatory && value == null) {
-						throw new AdempiereException("@FillMandatory@ @" + columnName + "@");
-					}
-					//	Get Valid Local file
-					value = getValidParameterValue(value, displayTypeId);
-					builder.withParameter(columnName, value);
-					continue;
-				}
-
-				// _To parameter
-				Optional<Entry<String, Value>> maybeToParameter = parametersList
+		//	The downloaded files must live until the process ends
+		ProcessInfo result = null;
+		ResourceFileResolver fileResolver = ResourceFileResolver.newInstance().withoutLocalFiles();
+		try {
+			String documentAction = null;
+			//	Parameters
+			Map<String, Value> parametersList = new HashMap<String, Value>();
+			parametersList.putAll(request.getParameters().getFieldsMap());
+			if(request.getParameters().getFieldsCount() > 0) {
+				List<Entry<String, Value>> parametersListWithoutRange = parametersList
 					.entrySet()
 					.parallelStream()
 					.filter(parameterValue -> {
-						return parameterValue.getKey().equals(columnNameTo);
+						return !parameterValue.getKey().endsWith("_To");
 					})
-					.findFirst()
+					.collect(Collectors.toList())
 				;
-				Object valueTo = null;
-				if(maybeToParameter.isPresent()) {
+				for(Entry<String, Value> parameter : parametersListWithoutRange) {
+					final String columnName = parameter.getKey();
+					final String columnNameTo = columnName + "_To";
+					int displayTypeId = -1;
+					boolean isMandatory = false;
+					boolean isRange = false;
+					MProcessPara processParameter = new Query(
+						Env.getCtx(),
+						I_AD_Process_Para.Table_Name,
+						"AD_Process_ID = ? AND (ColumnName = ? OR ColumnName = ?)",
+						null
+					)
+						.setParameters(process.getAD_Process_ID(), columnName, columnNameTo)
+						.first()
+					;
+					if (processParameter != null) {
+						// TODO: validate null or `AD_PInstance` and `Record_ID` columns to break
+						displayTypeId = processParameter.getAD_Reference_ID();
+						isMandatory = processParameter.isMandatory();
+						isRange = processParameter.isRange();
+					}
+
+					Object value = null;
 					if (displayTypeId > 0) {
-						valueTo = ValueManager.getObjectFromProtoValue(
-							maybeToParameter.get().getValue(),
+						value = ValueManager.getObjectFromProtoValue(
+							parameter.getValue(),
 							displayTypeId
 						);
 					} else {
-						valueTo = ValueManager.getObjectFromProtoValue(
-							maybeToParameter.get().getValue()
+						value = ValueManager.getObjectFromProtoValue(
+							parameter.getValue()
 						);
 					}
-					//	Get Valid Local file
-					valueTo = getValidParameterValue(valueTo, displayTypeId);
-				}
-				if (isMandatory && (value == null || valueTo == null)) {
-					throw new AdempiereException("@FillMandatory@ @" + columnName + "@ / @" + columnName + "@ @To@");
-				}
-				builder.withParameter(columnName, value, valueTo);
-			}
-		}
-		//	For Document
-		if(process.getAD_Workflow_ID() > 0 && !Util.isEmpty(documentAction, true)
-			&& entity != null && DocAction.class.isAssignableFrom(entity.getClass())) {
-			return WorkflowUtil.startWorkflow(
-				request.getTableName(),
-				entity.get_ID(),
-				documentAction
-			);
-		}
+					//	For Document Action
+					if(value != null && columnName.equals(I_C_Order.COLUMNNAME_DocAction)) {
+						documentAction = TextManager.getStringFromObject(value);
+					}
 
-		//	Execute Process
-		ProcessInfo result = null;
-		try {
-			result = builder.execute();
-		} catch (Exception e) {
-			e.printStackTrace();
-			log.warning(e.getLocalizedMessage());
+					if (!isRange) {
+						if (isMandatory && value == null) {
+							throw new AdempiereException("@FillMandatory@ @" + columnName + "@");
+						}
+						//	Get Valid Local file
+						value = getValidParameterValue(value, displayTypeId, fileResolver);
+						builder.withParameter(columnName, value);
+						continue;
+					}
 
-			result = builder.getProcessInfo();
-			//	Set error message
-			String summary = result.getSummary();
-			if(Util.isEmpty(summary, true)) {
-				summary = e.getLocalizedMessage();
+					// _To parameter
+					Optional<Entry<String, Value>> maybeToParameter = parametersList
+						.entrySet()
+						.parallelStream()
+						.filter(parameterValue -> {
+							return parameterValue.getKey().equals(columnNameTo);
+						})
+						.findFirst()
+					;
+					Object valueTo = null;
+					if(maybeToParameter.isPresent()) {
+						if (displayTypeId > 0) {
+							valueTo = ValueManager.getObjectFromProtoValue(
+								maybeToParameter.get().getValue(),
+								displayTypeId
+							);
+						} else {
+							valueTo = ValueManager.getObjectFromProtoValue(
+								maybeToParameter.get().getValue()
+							);
+						}
+						//	Get Valid Local file
+						valueTo = getValidParameterValue(valueTo, displayTypeId, fileResolver);
+					}
+					if (isMandatory && (value == null || valueTo == null)) {
+						throw new AdempiereException("@FillMandatory@ @" + columnName + "@ / @" + columnName + "@ @To@");
+					}
+					builder.withParameter(columnName, value, valueTo);
+				}
 			}
-			result.setSummary(
-				TextManager.getValidString(
-					Msg.parseTranslation(
-						Env.getCtx(),
-						summary
+			//	For Document
+			if(process.getAD_Workflow_ID() > 0 && !Util.isEmpty(documentAction, true)
+				&& entity != null && DocAction.class.isAssignableFrom(entity.getClass())) {
+				return WorkflowUtil.startWorkflow(
+					request.getTableName(),
+					entity.get_ID(),
+					documentAction
+				);
+			}
+
+			//	Execute Process
+			try {
+				result = builder.execute();
+			} catch (Exception e) {
+				e.printStackTrace();
+				log.warning(e.getLocalizedMessage());
+
+				result = builder.getProcessInfo();
+				//	Set error message
+				String summary = result.getSummary();
+				if(Util.isEmpty(summary, true)) {
+					summary = e.getLocalizedMessage();
+				}
+				result.setSummary(
+					TextManager.getValidString(
+						Msg.parseTranslation(
+							Env.getCtx(),
+							summary
+						)
 					)
-				)
-			);
+				);
+			}
+
+		} finally {
+			fileResolver.close();
 		}
 
 		//	Get process instance from identifier
@@ -568,59 +569,31 @@ public class BusinessData extends BusinessDataImplBase {
 		return response;
 	}
 
-	private static Object getValidParameterValue(Object value, int displayTypeId) {
+	/**
+	 * Get the local file of a file parameter. The file is downloaded from the
+	 * temporary container of the file storage (only files uploaded by the current
+	 * client and user), a path of the server disk is never accepted. The copy is
+	 * deleted when the resolver is closed.
+	 * File Path (folder of the server) is passed as typed.
+	 * @param value
+	 * @param displayTypeId
+	 * @param fileResolver
+	 * @return local path of the downloaded file, or the same value for other types
+	 */
+	private static Object getValidParameterValue(Object value, int displayTypeId, ResourceFileResolver fileResolver) {
 		if(value == null) {
 			return null;
 		}
-		//	Get from S3
-		if(displayTypeId == DisplayType.FileName || displayTypeId == DisplayType.FilePath || displayTypeId == DisplayType.FilePathOrName) {
-			//	Push to S3
+		//	Get from S3, only files (File Name and File Path or Name).
+		if(displayTypeId == DisplayType.FileName || displayTypeId == DisplayType.FilePathOrName) {
 			if(!String.class.isAssignableFrom(value.getClass())) {
 				return null;
 			}
-			String fileName = (String) value;
-			//	Push to S3
-			try {
-				MClientInfo clientInfo = MClientInfo.get(Env.getCtx());
-				if(clientInfo.getFileHandler_ID() <= 0) {
-					throw new AdempiereException("@FileHandler_ID@ @NotFound@. @SeeClientInfoConfig@");
-				}
-				MADAppRegistration genericConnector = MADAppRegistration.getById(
-					Env.getCtx(),
-					clientInfo.getFileHandler_ID(),
-					null
-				);
-				if(genericConnector == null) {
-					throw new AdempiereException("@AD_AppRegistration_ID@ @NotFound@");
-				}
-				//	Load
-				IAppSupport supportedApi = AppSupportHandler.getInstance().getAppSupport(genericConnector);
-				if(supportedApi == null) {
-					throw new AdempiereException("@AD_AppSupport_ID@ @NotFound@");
-				}
-				if(!IS3.class.isAssignableFrom(supportedApi.getClass())) {
-					throw new AdempiereException("@AD_AppSupport_ID@ @Unsupported@");
-				}
-				//	Push it
-				IS3 fileHandler = (IS3) supportedApi;
-				ResourceMetadata resourceMetadata = ResourceMetadata.newInstance()
-					.withClientId(Env.getAD_Client_ID(Env.getCtx()))
-					.withUserId(Env.getAD_User_ID(Env.getCtx()))
-					.withContainerType(ResourceMetadata.ContainerType.RESOURCE)
-					.withContainerId("tmp")
-					.withName(fileName)
-				;
-				InputStream inputStream = fileHandler.getResource(resourceMetadata);
-				if (inputStream == null) {
-					throw new AdempiereException("@InputStream@ @NotFound@");
-				}
-				String tempFolder = System.getProperty("java.io.tmpdir");
-				File tmpFile = new File(tempFolder + File.separator + fileName);
-				Files.copy(inputStream, tmpFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-				return tmpFile.getAbsolutePath();
-			} catch (Exception e) {
-				throw new RuntimeException(e);
+			File file = fileResolver.toLocalFile((String) value);
+			if(file == null) {
+				return null;
 			}
+			return file.getAbsolutePath();
 		}
 		return value;
 	}

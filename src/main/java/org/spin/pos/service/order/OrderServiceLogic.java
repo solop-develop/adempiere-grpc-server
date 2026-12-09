@@ -115,7 +115,7 @@ public class OrderServiceLogic {
 				OrderManagement.configureBPartner(salesOrder, request.getCustomerId(), transactionName);
 			}
 			//	Description
-			if(!Util.isEmpty(request.getDescription())) {
+			if(request.hasDescription()) {
 				salesOrder.setDescription(request.getDescription());
 			}
 			//	Campaign
@@ -503,7 +503,8 @@ public class OrderServiceLogic {
 				NumberManager.getBigDecimalFromString(request.getDiscountRate()),
 				request.getIsAddQuantity(),
 				request.getWarehouseId(),
-				request.getUomId()
+				request.getUomId(),
+				request.hasDescription() ? request.getDescription() : null
 			);
 			maybeOrderLine.set(orderLine);
 		});

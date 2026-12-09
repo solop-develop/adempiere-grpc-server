@@ -255,6 +255,11 @@ public class OrderConverUtil {
 					order.getDescription()
 				)
 			)
+			.setFiscalComment(
+				TextManager.getValidString(
+					order.get_ValueAsString("SP013_FiscalComment")
+				)
+			)
 			.setOrderReference(
 				TextManager.getValidString(
 					order.getPOReference()
