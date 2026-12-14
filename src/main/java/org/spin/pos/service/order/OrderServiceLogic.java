@@ -101,6 +101,7 @@ public class OrderServiceLogic {
 			if(request.getDocumentTypeId() > 0) {
 				int documentTypeId = request.getDocumentTypeId();
 				if(documentTypeId > 0 && documentTypeId != salesOrder.getC_DocTypeTarget_ID()) {
+					RMAUtil.validateDocumentTypeChange(salesOrder, documentTypeId);
 					salesOrder.setC_DocTypeTarget_ID(documentTypeId);
 					salesOrder.setC_DocType_ID(documentTypeId);
 					//	Set Sequenced No
@@ -231,6 +232,7 @@ public class OrderServiceLogic {
 
 			final int manualDocumentTypeId = request.getManualDocumentTypeId();
 			if (manualDocumentTypeId > 0) {
+				RMAUtil.validateDocumentTypeChange(salesOrder, manualDocumentTypeId);
 				salesOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 			}
 

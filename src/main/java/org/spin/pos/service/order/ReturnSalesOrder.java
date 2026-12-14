@@ -32,7 +32,6 @@ import org.compiere.model.Query;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.compiere.util.Util;
-import org.spin.base.util.DocumentUtil;
 import org.spin.pos.service.pos.POS;
 import org.spin.pos.util.ColumnsAdded;
 
@@ -59,19 +58,17 @@ public class ReturnSalesOrder {
 		}
 		MOrder sourceOrder = new MOrder(Env.getCtx(), sourceOrderId, null);
 		//	Validate source document
-		if(DocumentUtil.isDrafted(sourceOrder) 
-				|| DocumentUtil.isClosed(sourceOrder)
-				|| sourceOrder.isReturnOrder()
-				|| !OrderUtil.isValidOrder(sourceOrder)) {
-			throw new AdempiereException("@ActionNotAllowedHere@");
-		}
+		RMAUtil.validateSourceOrderForReturn(sourceOrder);
+		//	Reuse the open return of the order, an order created from a RMA (exchange) is not a return
 		MOrder returnOrder = new Query(
 			Env.getCtx(),
 			I_C_Order.Table_Name,
-			"DocStatus = 'DR' AND " + ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? ",
+			"DocStatus = 'DR' AND " + ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? "
+				+ "AND " + RMAUtil.WHERE_IS_NOT_ORDER_FROM_RMA,
 			null
 		)
 			.setParameters(sourceOrderId)
+			.setClient_ID()
 			.first()
 		;
 		if(returnOrder != null) {
@@ -103,13 +100,8 @@ public class ReturnSalesOrder {
 				throw new AdempiereException("@M_RMALine_ID@ @NotFound@");
 			}
 			MOrder rma = new MOrder(Env.getCtx(), rmaLine.getC_Order_ID(), transactionName);
-			//	Validate source document
-			if(DocumentUtil.isCompleted(rma) 
-					|| DocumentUtil.isClosed(rma)
-					|| !rma.isReturnOrder()
-					|| !OrderUtil.isValidOrder(rma)) {
-				throw new AdempiereException("@ActionNotAllowedHere@");
-			}
+			//	Validate return document
+			RMAUtil.validateOpenReturnOrder(rma);
 			MOrderLine sourcerOrderLine = new MOrderLine(Env.getCtx(), rmaLine.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID), transactionName);
 			if(sourcerOrderLine.getC_OrderLine_ID() <= 0) {
 				throw new AdempiereException("@" + ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID + "@ @NotFound@");
@@ -121,7 +113,10 @@ public class ReturnSalesOrder {
 					//	Update order quantity
 					OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
 				} else {
-					throw new AdempiereException("@QtyInsufficient@");
+					BigDecimal returnedQuantity = RMAUtil.getReturnedQuantityExcludeRMA(sourcerOrderLine.getC_OrderLine_ID(), rmaLineId);
+					throw new AdempiereException(
+						getQuantityNotAvailableMessage(sourcerOrderLine, returnableQuantity, returnedQuantity)
+					);
 				}
 			}
 			if(descrption != null) {
@@ -152,13 +147,8 @@ public class ReturnSalesOrder {
 		AtomicReference<MOrderLine> returnOrderReference = new AtomicReference<MOrderLine>();
 		Trx.run(transactionName -> {
 			MOrder rma = new MOrder(Env.getCtx(), rmaId, transactionName);
-			//	Validate source document
-			if(DocumentUtil.isCompleted(rma) 
-					|| DocumentUtil.isClosed(rma)
-					|| !rma.isReturnOrder()
-					|| !OrderUtil.isValidOrder(rma)) {
-				throw new AdempiereException("@ActionNotAllowedHere@");
-			}
+			//	Validate return document
+			RMAUtil.validateOpenReturnOrder(rma);
 			MOrderLine sourcerOrderLine = new MOrderLine(Env.getCtx(), sourceOrderLineId, transactionName);
 			Optional<MOrderLine> maybeOrderLine = Arrays.asList(rma.getLines(true, null))
 				.parallelStream()
@@ -180,7 +170,9 @@ public class ReturnSalesOrder {
     				OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
     				returnOrderReference.set(rmaLine);
     			} else {
-    				throw new AdempiereException("@QtyInsufficient@");
+    				throw new AdempiereException(
+    					getQuantityNotAvailableMessage(sourcerOrderLine, returnableQuantity, RMAUtil.getReturnedQuantity(sourcerOrderLine.getC_OrderLine_ID()))
+    				);
     			}
 			} else {
 				if(availableQuantity.compareTo(Env.ZERO) > 0) {
@@ -189,11 +181,29 @@ public class ReturnSalesOrder {
 		        	OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
 		        	returnOrderReference.set(rmaLine);
     			} else {
-    				throw new AdempiereException("@QtyInsufficient@");
+    				throw new AdempiereException(
+    					getQuantityNotAvailableMessage(sourcerOrderLine, returnableQuantity, RMAUtil.getReturnedQuantity(sourcerOrderLine.getC_OrderLine_ID()))
+    				);
     			}
 			}
 		});
 		return returnOrderReference.get();
+	}
+
+	/**
+	 * Message when the quantity to return is not available: no quantity left to return of the source line,
+	 * otherwise the requested quantity is not valid
+	 * @param sourceOrderLine
+	 * @param returnableQuantity
+	 * @param returnedQuantity
+	 * @return
+	 */
+	private static String getQuantityNotAvailableMessage(MOrderLine sourceOrderLine, BigDecimal returnableQuantity, BigDecimal returnedQuantity) {
+		BigDecimal pendingQuantity = RMAUtil.getPendingQuantityToReturn(returnableQuantity, returnedQuantity);
+		if (pendingQuantity.signum() <= 0) {
+			return RMAUtil.getNoQuantityToReturnMessage(sourceOrderLine, returnableQuantity, returnedQuantity);
+		}
+		return "@QtyInsufficient@";
 	}
 
 	/**
@@ -234,6 +244,7 @@ public class ReturnSalesOrder {
 				MDocType manualDocType = MDocType.get(Env.getCtx(), manualDocumentTypeId);
 				if (manualDocType != null && manualDocType.getC_DocType_ID() > 0
 						&& manualDocType.get_ValueAsBoolean("IsGenerateManualDocument")) {
+					RMAUtil.validateDocumentTypeChange(returnOrder, manualDocumentTypeId);
 					returnOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 					returnOrder.saveEx(transactionName);
 				}
