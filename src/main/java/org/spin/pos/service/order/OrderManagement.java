@@ -360,7 +360,7 @@ public class OrderManagement {
 		MPOS pos = new MPOS(Env.getCtx(), posId, null);
 		AtomicReference<MOrder> orderReference = new AtomicReference<MOrder>();
 		MOrder returnOrder = new Query(Env.getCtx(), I_C_Order.Table_Name, 
-				"ECA14_Source_RMA_ID = ? ", null)
+				"ECA14_Source_RMA_ID = ? AND NOT " + RMAUtil.WHERE_IS_RETURN_ORDER, null)
 				.setParameters(sourceOrderId)
 				.first();
 		if(returnOrder != null) {

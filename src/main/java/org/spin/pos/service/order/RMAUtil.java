@@ -35,6 +35,7 @@ import org.compiere.model.MOrder;
 import org.compiere.model.MOrderLine;
 import org.compiere.model.MPOS;
 import org.compiere.model.MPayment;
+import org.compiere.model.MRefList;
 import org.compiere.model.MTable;
 import org.compiere.model.MUOM;
 import org.compiere.model.PO;
@@ -44,6 +45,7 @@ import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Trx;
+import org.spin.base.util.DocumentUtil;
 import org.spin.pos.service.payment.PaymentManagement;
 import org.spin.pos.util.ColumnsAdded;
 import org.spin.store.model.MCPaymentMethod;
@@ -66,6 +68,95 @@ public class RMAUtil {
 			throw new AdempiereException("@M_RMA_ID@ (" + rmaId + ") @NotFound@");
 		}
 		return rma;
+	}
+
+	/**
+	 * SQL condition for C_Order: the target document type is a return material order (RMA).
+	 * Orders created from a RMA (exchange) or copied orders are sales orders and must be excluded
+	 */
+	public static final String WHERE_IS_RETURN_ORDER = "EXISTS(SELECT 1 FROM C_DocType dt "
+		+ "WHERE dt.C_DocType_ID = C_Order.C_DocTypeTarget_ID "
+		+ "AND dt.DocSubTypeSO = '" + MDocType.DOCSUBTYPESO_ReturnMaterial + "')";
+
+	/**
+	 * SQL condition for C_Order: the order is not an order created from a RMA (exchange).
+	 * Before the fix of OrderUtil#copyOrder an exchange inherited ECA14_Source_Order_ID of its RMA,
+	 * so the returns and reverses of a sales order must exclude them. Only the exchanges are excluded:
+	 * a return (or reverse) with another target document type keeps counting as a return
+	 */
+	public static final String WHERE_IS_NOT_ORDER_FROM_RMA = "(C_Order." + ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID + " IS NULL "
+		+ "OR " + WHERE_IS_RETURN_ORDER + ")";
+
+	/**
+	 * Get a readable reference of the order for messages: document no, document type and status
+	 * @param order
+	 * @return
+	 */
+	private static String getOrderReference(MOrder order) {
+		MDocType documentType = MDocType.get(order.getCtx(), order.getC_DocTypeTarget_ID());
+		String documentTypeName = documentType == null ? "" : documentType.getName();
+		String documentStatusName = MRefList.getListName(order.getCtx(), MOrder.DOCSTATUS_AD_Reference_ID, order.getDocStatus());
+		return order.getDocumentNo()
+			+ " (@C_DocTypeTarget_ID@: " + documentTypeName
+			+ ", @DocStatus@: " + documentStatusName + ")"
+		;
+	}
+
+	/**
+	 * Validate that the sales order can be returned, with the specific reason when it cannot
+	 * @param sourceOrder
+	 */
+	public static void validateSourceOrderForReturn(MOrder sourceOrder) {
+		if (sourceOrder.isReturnOrder()) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder) + " @NotValid@, @M_RMA_ID@"
+			);
+		}
+		if (DocumentUtil.isDrafted(sourceOrder) || DocumentUtil.isClosed(sourceOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder)
+			);
+		}
+		if (!OrderUtil.isValidOrder(sourceOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder) + " @NotValid@"
+			);
+		}
+	}
+
+	/**
+	 * Validate that the return order (RMA) can still be changed, with the specific reason when it cannot
+	 * @param returnOrder
+	 */
+	public static void validateOpenReturnOrder(MOrder returnOrder) {
+		if (!returnOrder.isReturnOrder() || !OrderUtil.isValidOrder(returnOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(returnOrder) + " @NotValid@, @M_RMA_ID@"
+			);
+		}
+		if (DocumentUtil.isCompleted(returnOrder) || DocumentUtil.isClosed(returnOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @M_RMA_ID@ " + getOrderReference(returnOrder) + " @Processed@"
+			);
+		}
+	}
+
+	/**
+	 * Message when the source order line has no quantity left to return
+	 * @param sourceOrderLine
+	 * @param returnableQuantity quantity delivered or invoiced of the source line
+	 * @param returnedQuantity quantity already returned of the source line
+	 * @return
+	 */
+	public static String getNoQuantityToReturnMessage(MOrderLine sourceOrderLine, BigDecimal returnableQuantity, BigDecimal returnedQuantity) {
+		String lineName = sourceOrderLine.getM_Product_ID() > 0
+			? sourceOrderLine.getProduct().getValue() + " - " + sourceOrderLine.getProduct().getName()
+			: sourceOrderLine.getC_Charge_ID() > 0 ? sourceOrderLine.getC_Charge().getName() : String.valueOf(sourceOrderLine.getLine())
+		;
+		return "@QtyAvailable@ = 0: " + lineName
+			+ " (@QtyDelivered@ / @QtyInvoiced@: " + Optional.ofNullable(returnableQuantity).orElse(Env.ZERO).stripTrailingZeros().toPlainString()
+			+ ", @QtyReturned@: " + Optional.ofNullable(returnedQuantity).orElse(Env.ZERO).stripTrailingZeros().toPlainString() + ")"
+		;
 	}
 
 	/**
@@ -253,6 +344,8 @@ public class RMAUtil {
 		returnOrder.setProcessed (false);
 		returnOrder.setAD_Org_ID(pos.getAD_Org_ID());
 		returnOrder.setM_Warehouse_ID(pos.getM_Warehouse_ID());
+		//	A return of an order created from a RMA (exchange) is not an order created from a RMA
+		returnOrder.set_ValueOfColumn(ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID, null);
 		returnOrder.saveEx(sourceOrder.get_TrxName());
 
 		//	Set Document base for return
@@ -546,19 +639,38 @@ public class RMAUtil {
      * @return
      */
     public static BigDecimal getAvailableQuantityForReturn(int sourceOrderLineId, BigDecimal sourceQuantity, BigDecimal quantityToReturn) {
-    	BigDecimal quantity = getReturnedQuantity(sourceOrderLineId);
-    	BigDecimal availableQuantity = Optional.ofNullable(sourceQuantity).orElse(Env.ZERO).subtract(Optional.ofNullable(quantity).orElse(Env.ZERO));
-    	if(availableQuantity.compareTo(quantityToReturn) <= 0) {
-    		return availableQuantity;
-    	}
-    	return quantityToReturn;
+    	BigDecimal pendingQuantity = getPendingQuantityToReturn(sourceQuantity, getReturnedQuantity(sourceOrderLineId));
+    	return getQuantityToReturn(pendingQuantity, quantityToReturn);
     }
     
     public static BigDecimal getAvailableQuantityForReturn(int sourceOrderLineId, int rmaLineId, BigDecimal sourceQuantity, BigDecimal quantityToReturn) {
-    	BigDecimal quantity = getReturnedQuantityExcludeRMA(sourceOrderLineId, rmaLineId);
-    	BigDecimal availableQuantity = Optional.ofNullable(sourceQuantity).orElse(Env.ZERO).subtract(Optional.ofNullable(quantity).orElse(Env.ZERO));
-    	if(availableQuantity.compareTo(quantityToReturn) <= 0) {
-    		return availableQuantity;
+    	BigDecimal pendingQuantity = getPendingQuantityToReturn(sourceQuantity, getReturnedQuantityExcludeRMA(sourceOrderLineId, rmaLineId));
+    	return getQuantityToReturn(pendingQuantity, quantityToReturn);
+    }
+
+    /**
+     * Quantity of the source line still pending to return: the returnable quantity (delivered or invoiced,
+     * see {@link #getReturnableSourceQuantity}) less the returned quantity; zero or negative when there is nothing to return.
+     * Single calculation used to list, add and update the lines of a return
+     * @param returnableQuantity
+     * @param returnedQuantity
+     * @return
+     */
+    public static BigDecimal getPendingQuantityToReturn(BigDecimal returnableQuantity, BigDecimal returnedQuantity) {
+    	return Optional.ofNullable(returnableQuantity).orElse(Env.ZERO)
+    		.subtract(Optional.ofNullable(returnedQuantity).orElse(Env.ZERO))
+    	;
+    }
+
+    /**
+     * Quantity to set on the return line: the requested quantity limited by the pending quantity
+     * @param pendingQuantity
+     * @param quantityToReturn
+     * @return
+     */
+    private static BigDecimal getQuantityToReturn(BigDecimal pendingQuantity, BigDecimal quantityToReturn) {
+    	if(pendingQuantity.compareTo(quantityToReturn) <= 0) {
+    		return pendingQuantity;
     	}
     	return quantityToReturn;
     }
