@@ -238,6 +238,7 @@ public class ReturnSalesOrder {
 				MDocType manualDocType = MDocType.get(Env.getCtx(), manualDocumentTypeId);
 				if (manualDocType != null && manualDocType.getC_DocType_ID() > 0
 						&& manualDocType.get_ValueAsBoolean("IsGenerateManualDocument")) {
+					RMAUtil.validateDocumentTypeChange(returnOrder, manualDocumentTypeId);
 					returnOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 					returnOrder.saveEx(transactionName);
 				}

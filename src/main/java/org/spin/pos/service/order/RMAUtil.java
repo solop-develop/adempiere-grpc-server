@@ -103,6 +103,31 @@ public class RMAUtil {
 	}
 
 	/**
+	 * Validate that a new target document type keeps the nature of the order: a sales order
+	 * can not be changed to a return material document type and a return (RMA or reverse)
+	 * can not be changed to a sales document type, because it would be completed as a new sale
+	 * of the returned products, with its shipment and invoice
+	 * @param order
+	 * @param documentTypeId new target document type
+	 */
+	public static void validateDocumentTypeChange(MOrder order, int documentTypeId) {
+		if (documentTypeId <= 0 || documentTypeId == order.getC_DocTypeTarget_ID()) {
+			return;
+		}
+		MDocType documentType = MDocType.get(order.getCtx(), documentTypeId);
+		if (documentType == null || documentType.getC_DocType_ID() <= 0) {
+			throw new AdempiereException("@C_DocTypeTarget_ID@ @NotFound@");
+		}
+		final boolean isReturnDocumentType = MDocType.DOCSUBTYPESO_ReturnMaterial.equals(documentType.getDocSubTypeSO());
+		if (order.isReturnOrder() != isReturnDocumentType) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_DocTypeTarget_ID@ " + documentType.getName() + " @NotValid@, "
+				+ (order.isReturnOrder() ? "@M_RMA_ID@ " : "@C_Order_ID@ ") + getOrderReference(order)
+			);
+		}
+	}
+
+	/**
 	 * Validate that the sales order can be returned, with the specific reason when it cannot
 	 * @param sourceOrder
 	 */
