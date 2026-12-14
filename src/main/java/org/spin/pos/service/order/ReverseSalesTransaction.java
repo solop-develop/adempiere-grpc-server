@@ -179,6 +179,7 @@ public class ReverseSalesTransaction {
 
 		if (manualDocumentTypeId > 0) {
 			// To change IsManual on Order by Document type
+			RMAUtil.validateDocumentTypeChange(returnOrder, manualDocumentTypeId);
 			returnOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 			returnOrder.saveEx(transactionName);
 		}
