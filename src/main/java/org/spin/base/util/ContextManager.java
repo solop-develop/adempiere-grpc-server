@@ -148,10 +148,11 @@ public class ContextManager {
 			return false;
 		}
 
-		// @ColumnName@ , @#ColumnName@ , @$ColumnName@
+		// @ColumnName@ , @#ColumnName@ , @$ColumnName@ , @0|ColumnName@
+		// the tab-context prefix can have more than one digit (`@12|ColumnName@`), same as getContextColumnNames
 		StringBuffer patternValue = new StringBuffer()
 			.append("@")
-			.append("($|#|\\d\\|){0,1}")
+			.append("($|#|\\d+\\|){0,1}")
 			.append(columnName)
 			.append("(@)")
 		;
