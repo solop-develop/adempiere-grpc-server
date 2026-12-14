@@ -79,6 +79,15 @@ public class RMAUtil {
 		+ "AND dt.DocSubTypeSO = '" + MDocType.DOCSUBTYPESO_ReturnMaterial + "')";
 
 	/**
+	 * SQL condition for C_Order: the order is not an order created from a RMA (exchange).
+	 * Before the fix of OrderUtil#copyOrder an exchange inherited ECA14_Source_Order_ID of its RMA,
+	 * so the returns and reverses of a sales order must exclude them. Only the exchanges are excluded:
+	 * a return (or reverse) with another target document type keeps counting as a return
+	 */
+	public static final String WHERE_IS_NOT_ORDER_FROM_RMA = "(C_Order." + ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID + " IS NULL "
+		+ "OR " + WHERE_IS_RETURN_ORDER + ")";
+
+	/**
 	 * Get a readable reference of the order for messages: document no, document type and status
 	 * @param order
 	 * @return
@@ -335,6 +344,8 @@ public class RMAUtil {
 		returnOrder.setProcessed (false);
 		returnOrder.setAD_Org_ID(pos.getAD_Org_ID());
 		returnOrder.setM_Warehouse_ID(pos.getM_Warehouse_ID());
+		//	A return of an order created from a RMA (exchange) is not an order created from a RMA
+		returnOrder.set_ValueOfColumn(ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID, null);
 		returnOrder.saveEx(sourceOrder.get_TrxName());
 
 		//	Set Document base for return

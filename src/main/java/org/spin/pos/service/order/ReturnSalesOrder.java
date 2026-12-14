@@ -64,7 +64,7 @@ public class ReturnSalesOrder {
 			Env.getCtx(),
 			I_C_Order.Table_Name,
 			"DocStatus = 'DR' AND " + ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? "
-				+ "AND " + RMAUtil.WHERE_IS_RETURN_ORDER,
+				+ "AND " + RMAUtil.WHERE_IS_NOT_ORDER_FROM_RMA,
 			null
 		)
 			.setParameters(sourceOrderId)
