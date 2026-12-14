@@ -125,9 +125,12 @@ public class ContextManager {
 		while(matcher.find()) {
 			// strip the tab-context prefix (`0|C_BPartner_ID` -> `C_BPartner_ID`) so the bare
 			// column name is advertised to the frontend and its value is sent back on lookups/browsers.
+			// the pattern also accepts a `|` prefix without tab number (`@|C_BPartner_ID@`): it is stripped too,
+			// otherwise `|C_BPartner_ID` was sent to the frontend, a column name that does not exist
 			String columnName = matcher.group()
 				.replace("@", "")
-				.replaceFirst("^\\d+\\|", "")
+				// .replaceFirst("^\\d+\\|", "")
+				.replaceFirst("^\\d*\\|", "")
 			;
 			columnNamesMap.put(columnName, true);
 		}
