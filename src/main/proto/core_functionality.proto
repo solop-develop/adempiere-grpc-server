@@ -99,6 +99,9 @@ message SystemInfo {
 	string backend_main_version = 7;
 	string backend_implementation_version = 8;
 	string tenant = 9;
+	// libraries the backend was built against
+	string backend_adempiere_base_version = 10;
+	string backend_solop_core_version = 11;
 }
 
 // Get Country Request

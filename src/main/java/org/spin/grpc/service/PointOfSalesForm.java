@@ -112,6 +112,7 @@ import org.spin.pos.service.order.RMAUtil;
 import org.spin.pos.service.order.ReturnSalesOrder;
 import org.spin.pos.service.order.ShipmentUtil;
 import org.spin.pos.service.payment.GiftCardManagement;
+import org.spin.pos.service.payment.InstallmentManagement;
 import org.spin.pos.service.payment.PaymentConvertUtil;
 import org.spin.pos.service.payment.PaymentServiceLogic;
 import org.spin.pos.service.pos.POS;
@@ -989,6 +990,25 @@ public class PointOfSalesForm extends StoreImplBase {
 		try {
 			ListAvailablePaymentMethodsResponse.Builder tenderTypes = listPaymentMethods(request);
 			responseObserver.onNext(tenderTypes.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+	@Override
+	public void listInstallmentOptions(ListInstallmentOptionsRequest request,
+			StreamObserver<ListInstallmentOptionsResponse> responseObserver) {
+		try {
+			ListInstallmentOptionsResponse.Builder installmentOptions = InstallmentManagement.listInstallmentOptions(request);
+			responseObserver.onNext(installmentOptions.build());
 			responseObserver.onCompleted();
 		} catch (Exception e) {
 			log.warning(e.getLocalizedMessage());
@@ -2554,7 +2574,7 @@ public class PointOfSalesForm extends StoreImplBase {
 				NumberManager.getBigDecimalFromString(
 					request.getQuantity()
 				),
-				request.getDescription()
+				request.hasDescription() ? request.getDescription() : null
 			);
 			RMALine.Builder returnLine = RMAConvertUtil.convertRMALine(rmaLine);
 			responseObserver.onNext(returnLine.build());
@@ -4714,6 +4734,10 @@ public class PointOfSalesForm extends StoreImplBase {
 
 			payment.setPayAmt(paymentAmount);
 			payment.setOverUnderAmt(Env.ZERO);
+			//	Installment Option (Cuotas), keep current option when it is not sent
+			if (request.getInstallmentOptionId() > 0) {
+				InstallmentManagement.setInstallmentOption(payment, request.getInstallmentOptionId(), transactionName);
+			}
 			CashUtil.setCurrentDate(payment);
 			payment.saveEx(transactionName);
 			maybePayment.set(payment);
