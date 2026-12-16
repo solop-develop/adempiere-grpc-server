@@ -1444,6 +1444,8 @@ message ListAvailableOrderLinesForRMARequest {
 	// custom filters
 	int32 pos_id = 8;
 	int32 order_id = 9;
+	int32 id = 10;	// return order (RMA) of the path, optional
+	bool is_include_not_available = 11;	// include the lines without quantity to return (as not available)
 }
 
 message ListAvailableOrderLinesForRMAResponse {
@@ -1462,6 +1464,10 @@ message AvailableOrderLine {
 	string price = 6;
 	core_functionality.ProductConversion uom = 7;
 	core_functionality.ProductConversion product_uom = 8;
+	string quantity = 9;	// quantity of the sales order line
+	string returnable_quantity = 10;	// quantity delivered or invoiced that can be returned
+	string returned_quantity = 11;	// quantity already returned
+	bool is_available = 12;	// has quantity to return
 }
 
 

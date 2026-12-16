@@ -27,7 +27,6 @@ import org.compiere.model.Query;
 import org.compiere.util.Env;
 import org.compiere.util.Trx;
 import org.compiere.util.Util;
-import org.spin.base.util.DocumentUtil;
 import org.spin.pos.service.cash.CashManagement;
 import org.spin.pos.util.ColumnsAdded;
 
@@ -54,11 +53,7 @@ public class ReverseSalesTransaction {
 				throw new AdempiereException("@POSReturnDocumentType_ID@ @smenu.customer.returned.order@");
 			}
 			//	Validate source document
-			if(DocumentUtil.isDrafted(sourceOrder) 
-					|| DocumentUtil.isClosed(sourceOrder)
-					|| !OrderUtil.isValidOrder(sourceOrder)) {
-				throw new AdempiereException("@ActionNotAllowedHere@");
-			}
+			RMAUtil.validateSourceOrderForReturn(sourceOrder);
 
 			CashManagement.validatePreviousCashClosing(pos, sourceOrder.getDateOrdered(), transactionName);
 
@@ -108,7 +103,8 @@ public class ReverseSalesTransaction {
 		MOrder openReturnOrder = new Query(
 			sourceOrder.getCtx(),
 			I_C_Order.Table_Name,
-			ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? AND DocStatus IN('DR','IP') AND Processed = 'N'",
+			ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? AND DocStatus IN('DR','IP') AND Processed = 'N' "
+				+ "AND " + RMAUtil.WHERE_IS_NOT_ORDER_FROM_RMA,
 			transactionName
 		)
 			.setParameters(sourceOrder.getC_Order_ID())
@@ -147,7 +143,8 @@ public class ReverseSalesTransaction {
 		String documentNos = new Query(
 			sourceOrder.getCtx(),
 			I_C_Order.Table_Name,
-			ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? AND DocStatus IN('CO','CL')",
+			ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " = ? AND DocStatus IN('CO','CL') "
+				+ "AND " + RMAUtil.WHERE_IS_NOT_ORDER_FROM_RMA,
 			transactionName
 		)
 			.setParameters(sourceOrder.getC_Order_ID())
@@ -182,6 +179,7 @@ public class ReverseSalesTransaction {
 
 		if (manualDocumentTypeId > 0) {
 			// To change IsManual on Order by Document type
+			RMAUtil.validateDocumentTypeChange(returnOrder, manualDocumentTypeId);
 			returnOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 			returnOrder.saveEx(transactionName);
 		}

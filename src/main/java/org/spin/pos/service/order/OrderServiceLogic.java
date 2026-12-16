@@ -101,6 +101,7 @@ public class OrderServiceLogic {
 			if(request.getDocumentTypeId() > 0) {
 				int documentTypeId = request.getDocumentTypeId();
 				if(documentTypeId > 0 && documentTypeId != salesOrder.getC_DocTypeTarget_ID()) {
+					RMAUtil.validateDocumentTypeChange(salesOrder, documentTypeId);
 					salesOrder.setC_DocTypeTarget_ID(documentTypeId);
 					salesOrder.setC_DocType_ID(documentTypeId);
 					//	Set Sequenced No
@@ -231,6 +232,7 @@ public class OrderServiceLogic {
 
 			final int manualDocumentTypeId = request.getManualDocumentTypeId();
 			if (manualDocumentTypeId > 0) {
+				RMAUtil.validateDocumentTypeChange(salesOrder, manualDocumentTypeId);
 				salesOrder.setC_DocTypeTarget_ID(manualDocumentTypeId);
 			}
 
@@ -262,7 +264,17 @@ public class OrderServiceLogic {
 		}
 		//
 		OrderManagement.validateOrderReleased(order);
-		order.deleteEx(true);
+		//	An online payment approved by the processor must not be lost with the order
+		if (PaymentManagement.isOrderWithOnlinePaymentApproved(order.getC_Order_ID())) {
+			throw new AdempiereException("@C_Payment_ID@ @IsOnline@ @Processed@");
+		}
+		// order.deleteEx(true);
+		//	Delete the draft payments of the order with it, otherwise they remain as orphan drafted payments
+		Trx.run(transactionName -> {
+			MOrder orderToDelete = new MOrder(Env.getCtx(), order.getC_Order_ID(), transactionName);
+			PaymentManagement.deleteDraftPaymentsOfOrder(orderToDelete, transactionName);
+			orderToDelete.deleteEx(true);
+		});
 
 		//	Return
 		return Empty.newBuilder();
