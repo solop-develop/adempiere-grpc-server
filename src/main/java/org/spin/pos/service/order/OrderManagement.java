@@ -26,6 +26,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import org.adempiere.core.domains.models.I_C_ConversionType;
 import org.adempiere.core.domains.models.I_C_Order;
+import org.adempiere.core.domains.models.I_C_Payment;
 import org.adempiere.core.domains.models.I_C_PaymentMethod;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MAllocationHdr;
@@ -406,7 +407,28 @@ public class OrderManagement {
 
 	private static void createPaymentFromCreditMemo(MOrder salesOrder, MPOS pos, int creditMemoId, String transactionName) {
 		MInvoice creditMemo = new MInvoice(salesOrder.getCtx(), creditMemoId, transactionName);
-		BigDecimal paymentAmount = salesOrder.getGrandTotal().min(salesOrder.getGrandTotal());
+		//	Avoid a second payment of the same credit memo on the order (retry or double click)
+		final boolean isExistsCreditMemoPayment = new Query(
+			salesOrder.getCtx(),
+			I_C_Payment.Table_Name,
+			I_C_Payment.COLUMNNAME_C_Order_ID + " = ? AND "
+				+ I_C_Payment.COLUMNNAME_TenderType + " = ? AND "
+				+ ColumnsAdded.COLUMNNAME_ECA14_Invoice_Reference_ID + " = ?",
+			transactionName
+		)
+			.setParameters(salesOrder.getC_Order_ID(), MPayment.TENDERTYPE_CreditMemo, creditMemoId)
+			.match()
+		;
+		if (isExistsCreditMemoPayment) {
+			return;
+		}
+		// BigDecimal paymentAmount = salesOrder.getGrandTotal().min(salesOrder.getGrandTotal());
+		//	The payment can not be greater than the open amount of the credit memo
+		BigDecimal paymentAmount = salesOrder.getGrandTotal();
+		BigDecimal creditMemoOpenAmount = creditMemo.getOpenAmt(false, null);
+		if (creditMemoOpenAmount != null && creditMemoOpenAmount.signum() > 0) {
+			paymentAmount = paymentAmount.min(creditMemoOpenAmount);
+		}
 		int currencyId = salesOrder.getC_Currency_ID();
 		MPayment payment = new MPayment(Env.getCtx(), 0, transactionName);
 		payment.setC_BankAccount_ID(pos.getC_BankAccount_ID());

@@ -21,10 +21,12 @@ import org.compiere.model.MDocType;
 import org.compiere.model.MOrder;
 import org.compiere.model.MPOS;
 import org.compiere.model.MPayment;
+import org.compiere.model.MTable;
 import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.util.DB;
 import org.compiere.util.Env;
+import org.spin.base.util.DocumentUtil;
 import org.spin.pos.service.pos.POS;
 
 /**
@@ -51,6 +53,68 @@ public class PaymentManagement {
 		;
 		boolean isOnlinePaymentApproved = 1 == DB.getSQLValue(null, sql, salesOrderId);
 		return isOnlinePaymentApproved;
+	}
+
+	/**
+	 * Delete the drafted payments and the not processed payment references of a drafted order,
+	 * used when the order is deleted from the POS to avoid orphan drafted payments.
+	 * Use the same validations of delete a payment from POS.
+	 * @param salesOrder
+	 * @param transactionName
+	 */
+	public static void deleteDraftPaymentsOfOrder(MOrder salesOrder, String transactionName) {
+		if (salesOrder == null || salesOrder.getC_Order_ID() <= 0) {
+			return;
+		}
+		//	Payment References (Refunds / Gift Cards)
+		if (MTable.get(Env.getCtx(), "C_POSPaymentReference") != null) {
+			new Query(
+				salesOrder.getCtx(),
+				"C_POSPaymentReference",
+				"C_Order_ID = ? AND Processed = 'N'",
+				transactionName
+			)
+				.setParameters(salesOrder.getC_Order_ID())
+				.list()
+				.forEach(paymentReference -> {
+					if ("G".equals(paymentReference.get_ValueAsString("TenderType"))
+							&& paymentReference.get_ValueAsInt("ECA14_GiftCard_ID") > 0) {
+						GiftCardManagement.unProcessingGiftCard(
+							paymentReference.get_ValueAsInt("ECA14_GiftCard_ID"), true
+						);
+					}
+					paymentReference.deleteEx(true);
+				})
+			;
+		}
+		//	Payments
+		new Query(
+			salesOrder.getCtx(),
+			I_C_Payment.Table_Name,
+			I_C_Payment.COLUMNNAME_C_Order_ID + " = ?",
+			transactionName
+		)
+			.setParameters(salesOrder.getC_Order_ID())
+			.setClient_ID()
+			.<MPayment>list()
+			.forEach(payment -> {
+				//	Validate drafted
+				if (!DocumentUtil.isDrafted(payment) || payment.isProcessed()) {
+					throw new AdempiereException("@C_Payment_ID@ (" + payment.getDocumentNo() + ") @Processed@");
+				}
+				//	Validate online approval
+				if (payment.isOnline() && "A".equals(payment.get_ValueAsString("ResponseStatus"))) {
+					throw new AdempiereException("@C_Payment_ID@ (" + payment.getDocumentNo() + ") @IsOnline@ @Processed@");
+				}
+				if ("G".equals(payment.getTenderType())
+						&& payment.get_ValueAsInt("ECA14_GiftCard_ID") > 0) {
+					GiftCardManagement.unProcessingGiftCard(
+						payment.get_ValueAsInt("ECA14_GiftCard_ID"), true
+					);
+				}
+				payment.deleteEx(true);
+			})
+		;
 	}
 
 	public static int isOrderWithoutOnlinePaymentApproved(int salesOrderId) {
