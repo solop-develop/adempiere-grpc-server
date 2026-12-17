@@ -415,6 +415,9 @@ public class OrderUtil {
 		salesOrder.setC_POS_ID(pos.getC_POS_ID());
 		salesOrder.setC_BPartner_ID(sourceOrder.getC_BPartner_ID());
 		salesOrder.setRef_Order_ID(0);
+		//	A copy is a new sales order: it is not a return of the source order (RMA) nor created from a RMA
+		salesOrder.set_ValueOfColumn(ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID, null);
+		salesOrder.set_ValueOfColumn(ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID, null);
 		salesOrder.setProcessed(false);
 		//	
 		copyAccountDimensions(sourceOrder, salesOrder);

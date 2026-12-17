@@ -16,11 +16,14 @@
 package org.spin.pos.service.order;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.util.Optional;
 
+import org.adempiere.core.domains.models.I_C_Invoice;
 import org.adempiere.core.domains.models.I_C_InvoiceLine;
 import org.adempiere.core.domains.models.I_C_Order;
 import org.adempiere.core.domains.models.I_C_OrderLine;
+import org.adempiere.core.domains.models.I_M_InOut;
 import org.adempiere.core.domains.models.I_M_InOutLine;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MDocType;
@@ -32,13 +35,17 @@ import org.compiere.model.MOrder;
 import org.compiere.model.MOrderLine;
 import org.compiere.model.MPOS;
 import org.compiere.model.MPayment;
+import org.compiere.model.MRefList;
 import org.compiere.model.MTable;
+import org.compiere.model.MUOM;
 import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.process.DocAction;
+import org.compiere.util.DB;
 import org.compiere.util.Env;
 import org.compiere.util.Msg;
 import org.compiere.util.Trx;
+import org.spin.base.util.DocumentUtil;
 import org.spin.pos.service.payment.PaymentManagement;
 import org.spin.pos.util.ColumnsAdded;
 import org.spin.store.model.MCPaymentMethod;
@@ -61,6 +68,157 @@ public class RMAUtil {
 			throw new AdempiereException("@M_RMA_ID@ (" + rmaId + ") @NotFound@");
 		}
 		return rma;
+	}
+
+	/**
+	 * SQL condition for C_Order: the target document type is a return material order (RMA).
+	 * Orders created from a RMA (exchange) or copied orders are sales orders and must be excluded
+	 */
+	public static final String WHERE_IS_RETURN_ORDER = "EXISTS(SELECT 1 FROM C_DocType dt "
+		+ "WHERE dt.C_DocType_ID = C_Order.C_DocTypeTarget_ID "
+		+ "AND dt.DocSubTypeSO = '" + MDocType.DOCSUBTYPESO_ReturnMaterial + "')";
+
+	/**
+	 * SQL condition for C_Order: the order is not an order created from a RMA (exchange).
+	 * Before the fix of OrderUtil#copyOrder an exchange inherited ECA14_Source_Order_ID of its RMA,
+	 * so the returns and reverses of a sales order must exclude them. Only the exchanges are excluded:
+	 * a return (or reverse) with another target document type keeps counting as a return
+	 */
+	public static final String WHERE_IS_NOT_ORDER_FROM_RMA = "(C_Order." + ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID + " IS NULL "
+		+ "OR " + WHERE_IS_RETURN_ORDER + ")";
+
+	/**
+	 * Get a readable reference of the order for messages: document no, document type and status
+	 * @param order
+	 * @return
+	 */
+	private static String getOrderReference(MOrder order) {
+		MDocType documentType = MDocType.get(order.getCtx(), order.getC_DocTypeTarget_ID());
+		String documentTypeName = documentType == null ? "" : documentType.getName();
+		String documentStatusName = MRefList.getListName(order.getCtx(), MOrder.DOCSTATUS_AD_Reference_ID, order.getDocStatus());
+		return order.getDocumentNo()
+			+ " (@C_DocTypeTarget_ID@: " + documentTypeName
+			+ ", @DocStatus@: " + documentStatusName + ")"
+		;
+	}
+
+	/**
+	 * Validate that a new target document type keeps the nature of the order: a sales order
+	 * can not be changed to a return material document type and a return (RMA or reverse)
+	 * can not be changed to a sales document type, because it would be completed as a new sale
+	 * of the returned products, with its shipment and invoice
+	 * @param order
+	 * @param documentTypeId new target document type
+	 */
+	public static void validateDocumentTypeChange(MOrder order, int documentTypeId) {
+		if (documentTypeId <= 0 || documentTypeId == order.getC_DocTypeTarget_ID()) {
+			return;
+		}
+		MDocType documentType = MDocType.get(order.getCtx(), documentTypeId);
+		if (documentType == null || documentType.getC_DocType_ID() <= 0) {
+			throw new AdempiereException("@C_DocTypeTarget_ID@ @NotFound@");
+		}
+		final boolean isReturnDocumentType = MDocType.DOCSUBTYPESO_ReturnMaterial.equals(documentType.getDocSubTypeSO());
+		if (order.isReturnOrder() != isReturnDocumentType) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_DocTypeTarget_ID@ " + documentType.getName() + " @NotValid@, "
+				+ (order.isReturnOrder() ? "@M_RMA_ID@ " : "@C_Order_ID@ ") + getOrderReference(order)
+			);
+		}
+	}
+
+	/**
+	 * Validate that the sales order can be returned, with the specific reason when it cannot
+	 * @param sourceOrder
+	 */
+	public static void validateSourceOrderForReturn(MOrder sourceOrder) {
+		if (sourceOrder.isReturnOrder()) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder) + " @NotValid@, @M_RMA_ID@"
+			);
+		}
+		if (DocumentUtil.isDrafted(sourceOrder) || DocumentUtil.isClosed(sourceOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder)
+			);
+		}
+		if (!OrderUtil.isValidOrder(sourceOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(sourceOrder) + " @NotValid@"
+			);
+		}
+	}
+
+	/**
+	 * Validate that the return order (RMA) can still be changed, with the specific reason when it cannot
+	 * @param returnOrder
+	 */
+	public static void validateOpenReturnOrder(MOrder returnOrder) {
+		if (!returnOrder.isReturnOrder() || !OrderUtil.isValidOrder(returnOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @C_Order_ID@ " + getOrderReference(returnOrder) + " @NotValid@, @M_RMA_ID@"
+			);
+		}
+		if (DocumentUtil.isCompleted(returnOrder) || DocumentUtil.isClosed(returnOrder)) {
+			throw new AdempiereException(
+				"@ActionNotAllowedHere@: @M_RMA_ID@ " + getOrderReference(returnOrder) + " @Processed@"
+			);
+		}
+	}
+
+	/**
+	 * Message when the source order line has no quantity left to return
+	 * @param sourceOrderLine
+	 * @param returnableQuantity quantity delivered or invoiced of the source line
+	 * @param returnedQuantity quantity already returned of the source line
+	 * @return
+	 */
+	public static String getNoQuantityToReturnMessage(MOrderLine sourceOrderLine, BigDecimal returnableQuantity, BigDecimal returnedQuantity) {
+		String lineName = sourceOrderLine.getM_Product_ID() > 0
+			? sourceOrderLine.getProduct().getValue() + " - " + sourceOrderLine.getProduct().getName()
+			: sourceOrderLine.getC_Charge_ID() > 0 ? sourceOrderLine.getC_Charge().getName() : String.valueOf(sourceOrderLine.getLine())
+		;
+		return "@QtyAvailable@ = 0: " + lineName
+			+ " (@QtyDelivered@ / @QtyInvoiced@: " + Optional.ofNullable(returnableQuantity).orElse(Env.ZERO).stripTrailingZeros().toPlainString()
+			+ ", @QtyReturned@: " + Optional.ofNullable(returnedQuantity).orElse(Env.ZERO).stripTrailingZeros().toPlainString() + ")"
+		;
+	}
+
+	/**
+	 * Lock the order row until the transaction ends and reload it, a concurrent request
+	 * (double click or retry) waits here and then reads the committed state instead of a stale one
+	 * @param order
+	 * @param transactionName
+	 */
+	public static void lockAndReload(MOrder order, String transactionName) {
+		order.set_TrxName(transactionName);
+		DB.getDatabase().forUpdate(order, 0);
+		order.load(transactionName);
+	}
+
+	/**
+	 * Validate that the return order does not have a completed document of the table yet
+	 * @param returnOrder
+	 * @param tableName C_Invoice or M_InOut
+	 * @param transactionName
+	 */
+	private static void validateNotGenerated(MOrder returnOrder, String tableName, String transactionName) {
+		PO document = new Query(
+			returnOrder.getCtx(),
+			tableName,
+			"C_Order_ID = ? AND DocStatus IN('CO','CL')",
+			transactionName
+		)
+			.setParameters(returnOrder.getC_Order_ID())
+			.setClient_ID()
+			.first()
+		;
+		if(document != null && document.get_ID() > 0) {
+			throw new AdempiereException(
+				"@M_RMA_ID@ (" + returnOrder.getDocumentNo() + ") @Processed@: "
+				+ "@" + tableName + "_ID@ " + document.get_ValueAsString("DocumentNo")
+			);
+		}
 	}
 
 
@@ -132,13 +290,44 @@ public class RMAUtil {
 		return new Query(
 			sourceOrderLine.getCtx(),
 			I_M_InOutLine.Table_Name,
-			"C_OrderLine_ID = ?",
+			"C_OrderLine_ID = ? "
+				+ "AND EXISTS(SELECT 1 FROM M_InOut io "
+					+ "WHERE io.M_InOut_ID = M_InOutLine.M_InOut_ID "
+					+ "AND io.DocStatus IN ('CO','CL') "
+					+ "AND io.MovementType = 'C-')",
 			transactionName
 		)
 			.setParameters(sourceOrderLine.getC_OrderLine_ID())
 			.setClient_ID()
+			.setOrderBy(I_M_InOutLine.COLUMNNAME_M_InOutLine_ID)
 			.firstId()
 		;
+	}
+
+	/**
+	 * Get the quantity of the source order line that can be returned, in the line UOM (QtyEntered):
+	 * the delivered quantity when the source order has deliveries, otherwise the invoiced quantity
+	 * @param sourceOrderLine
+	 * @param transactionName
+	 * @return
+	 */
+	public static BigDecimal getReturnableSourceQuantity(MOrderLine sourceOrderLine, String transactionName) {
+		BigDecimal quantity = OrderUtil.isDelivered(sourceOrderLine.getC_Order_ID(), transactionName)
+			? sourceOrderLine.getQtyDelivered()
+			: sourceOrderLine.getQtyInvoiced()
+		;
+		quantity = Optional.ofNullable(quantity).orElse(Env.ZERO);
+		BigDecimal quantityOrdered = sourceOrderLine.getQtyOrdered();
+		BigDecimal quantityEntered = sourceOrderLine.getQtyEntered();
+		// QtyDelivered/QtyInvoiced are in product UOM, convert to the line UOM
+		if (quantityOrdered != null && quantityOrdered.signum() != 0
+				&& quantityEntered != null && quantityEntered.compareTo(quantityOrdered) != 0) {
+			int precision = MUOM.getPrecision(sourceOrderLine.getCtx(), sourceOrderLine.getC_UOM_ID());
+			quantity = quantity.multiply(quantityEntered)
+				.divide(quantityOrdered, precision, RoundingMode.HALF_UP)
+			;
+		}
+		return quantity;
 	}
 
 
@@ -180,6 +369,8 @@ public class RMAUtil {
 		returnOrder.setProcessed (false);
 		returnOrder.setAD_Org_ID(pos.getAD_Org_ID());
 		returnOrder.setM_Warehouse_ID(pos.getM_Warehouse_ID());
+		//	A return of an order created from a RMA (exchange) is not an order created from a RMA
+		returnOrder.set_ValueOfColumn(ColumnsAdded.COLUMNNAME_ECA14_Source_RMA_ID, null);
 		returnOrder.saveEx(sourceOrder.get_TrxName());
 
 		//	Set Document base for return
@@ -329,6 +520,8 @@ public class RMAUtil {
 		if(!OrderUtil.isInvoiced(returnOrder.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID), transactionName)) {
 			return null;
 		}
+		//	Avoid a second credit memo for the same return order
+		validateNotGenerated(returnOrder, I_C_Invoice.Table_Name, transactionName);
 		MInvoice invoice = new MInvoice (returnOrder, 0, OrderUtil.getToday());
 		invoice.setC_POS_ID(returnOrder.getC_POS_ID());
 		invoice.saveEx();
@@ -365,6 +558,8 @@ public class RMAUtil {
     	if(!OrderUtil.isDelivered(returnOrder.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID), transactionName)) {
     		return;
     	}
+    	//	Avoid a second customer return for the same return order
+    	validateNotGenerated(returnOrder, I_M_InOut.Table_Name, transactionName);
     	MInOut shipment = new MInOut (returnOrder, 0, OrderUtil.getToday());
     	shipment.setC_POS_ID(returnOrder.getC_POS_ID());
 		shipment.setM_Warehouse_ID(returnOrder.getM_Warehouse_ID());	//	sets Org too
@@ -451,7 +646,8 @@ public class RMAUtil {
     		.getIDsAsList()
     		.forEach(sourceOrderLineId -> {
     			MOrderLine sourcerOrderLine = new MOrderLine(sourceOrder.getCtx(), sourceOrderLineId, transactionName);
-    			BigDecimal availableQuantity = getAvailableQuantityForReturn(sourcerOrderLine.getC_OrderLine_ID(), sourcerOrderLine.getQtyEntered(), sourcerOrderLine.getQtyEntered());
+    			BigDecimal returnableQuantity = getReturnableSourceQuantity(sourcerOrderLine, transactionName);
+    			BigDecimal availableQuantity = getAvailableQuantityForReturn(sourcerOrderLine.getC_OrderLine_ID(), returnableQuantity, returnableQuantity);
     			if(availableQuantity.compareTo(Env.ZERO) > 0) {
     				//	Create new Invoice Line
     				MOrderLine returnOrderLine = RMAUtil.copyRMALineFromOrder(returnOrder, sourcerOrderLine, transactionName);
@@ -468,42 +664,98 @@ public class RMAUtil {
      * @return
      */
     public static BigDecimal getAvailableQuantityForReturn(int sourceOrderLineId, BigDecimal sourceQuantity, BigDecimal quantityToReturn) {
-    	BigDecimal quantity = getReturnedQuantity(sourceOrderLineId);
-    	BigDecimal availableQuantity = Optional.ofNullable(sourceQuantity).orElse(Env.ZERO).subtract(Optional.ofNullable(quantity).orElse(Env.ZERO));
-    	if(availableQuantity.compareTo(quantityToReturn) <= 0) {
-    		return availableQuantity;
-    	}
-    	return quantityToReturn;
+    	BigDecimal pendingQuantity = getPendingQuantityToReturn(sourceQuantity, getReturnedQuantity(sourceOrderLineId));
+    	return getQuantityToReturn(pendingQuantity, quantityToReturn);
     }
     
     public static BigDecimal getAvailableQuantityForReturn(int sourceOrderLineId, int rmaLineId, BigDecimal sourceQuantity, BigDecimal quantityToReturn) {
-    	BigDecimal quantity = getReturnedQuantityExcludeRMA(sourceOrderLineId, rmaLineId);
-    	BigDecimal availableQuantity = Optional.ofNullable(sourceQuantity).orElse(Env.ZERO).subtract(Optional.ofNullable(quantity).orElse(Env.ZERO));
-    	if(availableQuantity.compareTo(quantityToReturn) <= 0) {
-    		return availableQuantity;
+    	BigDecimal pendingQuantity = getPendingQuantityToReturn(sourceQuantity, getReturnedQuantityExcludeRMA(sourceOrderLineId, rmaLineId));
+    	return getQuantityToReturn(pendingQuantity, quantityToReturn);
+    }
+
+    /**
+     * Quantity of the source line still pending to return: the returnable quantity (delivered or invoiced,
+     * see {@link #getReturnableSourceQuantity}) less the returned quantity; zero or negative when there is nothing to return.
+     * Single calculation used to list, add and update the lines of a return
+     * @param returnableQuantity
+     * @param returnedQuantity
+     * @return
+     */
+    public static BigDecimal getPendingQuantityToReturn(BigDecimal returnableQuantity, BigDecimal returnedQuantity) {
+    	return Optional.ofNullable(returnableQuantity).orElse(Env.ZERO)
+    		.subtract(Optional.ofNullable(returnedQuantity).orElse(Env.ZERO))
+    	;
+    }
+
+    /**
+     * Quantity to set on the return line: the requested quantity limited by the pending quantity
+     * @param pendingQuantity
+     * @param quantityToReturn
+     * @return
+     */
+    private static BigDecimal getQuantityToReturn(BigDecimal pendingQuantity, BigDecimal quantityToReturn) {
+    	if(pendingQuantity.compareTo(quantityToReturn) <= 0) {
+    		return pendingQuantity;
     	}
     	return quantityToReturn;
     }
 
     /**
-     * Get sum of complete returned quantity for order
+     * Returned quantity (product UOM) of the source line by the status of each return order:
+     * a completed or closed return keeps its delivered or invoiced quantity, because closing it sets
+     * QtyOrdered to QtyDelivered (zero when the credit memo has no customer return);
+     * an open return keeps its ordered quantity; voided or reversed returns are ignored.
+     * Lines of a return by product link the source line by ECA14_Source_OrderLine_ID and
+     * lines of a reverse sales transaction by Ref_OrderLine_ID, both are counted
+     */
+    private static final String RETURNED_QUANTITY_SQL = "SELECT COALESCE(SUM("
+    		+ "CASE WHEN o.DocStatus IN('CO','CL') THEN GREATEST(l.QtyDelivered, l.QtyInvoiced) "
+    		+ "ELSE l.QtyOrdered END), 0) "
+    		+ "FROM C_OrderLine l "
+    		+ "INNER JOIN C_Order o ON(o.C_Order_ID = l.C_Order_ID) "
+    		+ "WHERE (l." + ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID + " = ? "
+    		+ "OR (l.Ref_OrderLine_ID = ? AND o." + ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID + " IS NOT NULL)) "
+    		+ "AND o.DocStatus NOT IN('VO','RE') ";
+
+    /**
+     * Get sum of returned quantity for order line, in the UOM of the source line (QtyEntered)
      * @param sourceOrderLineId
      * @return
      */
     public static BigDecimal getReturnedQuantity(int sourceOrderLineId) {
-    	BigDecimal quantity = new Query(Env.getCtx(), I_C_OrderLine.Table_Name, ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID + " = ? "
-    			+ "AND EXISTS(SELECT 1 FROM C_Order o WHERE o.C_Order_ID = C_OrderLine.C_Order_ID)", null)
-    			.setParameters(sourceOrderLineId)
-    			.aggregate(I_C_OrderLine.COLUMNNAME_QtyEntered, Query.AGGREGATE_SUM);
-    	return Optional.ofNullable(quantity).orElse(Env.ZERO);
+    	BigDecimal quantity = DB.getSQLValueBDEx(null, RETURNED_QUANTITY_SQL, sourceOrderLineId, sourceOrderLineId);
+    	return convertToLineUOM(new MOrderLine(Env.getCtx(), sourceOrderLineId, null), quantity);
     }
-    
+
+    /**
+     * Get sum of returned quantity for order line excluding a return line, in the UOM of the source line (QtyEntered)
+     * @param sourceOrderLineId
+     * @param rmaLineId
+     * @return
+     */
     public static BigDecimal getReturnedQuantityExcludeRMA(int sourceOrderLineId, int rmaLineId) {
-    	BigDecimal quantity = new Query(Env.getCtx(), I_C_OrderLine.Table_Name, ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID + " = ? AND C_OrderLine_ID <> ? "
-    			+ "AND EXISTS(SELECT 1 FROM C_Order o WHERE o.C_Order_ID = C_OrderLine.C_Order_ID)", null)
-    			.setParameters(sourceOrderLineId, rmaLineId)
-    			.aggregate(I_C_OrderLine.COLUMNNAME_QtyEntered, Query.AGGREGATE_SUM);
-    	return Optional.ofNullable(quantity).orElse(Env.ZERO);
+    	BigDecimal quantity = DB.getSQLValueBDEx(null, RETURNED_QUANTITY_SQL + "AND l.C_OrderLine_ID <> ?", sourceOrderLineId, sourceOrderLineId, rmaLineId);
+    	return convertToLineUOM(new MOrderLine(Env.getCtx(), sourceOrderLineId, null), quantity);
+    }
+
+    /**
+     * Convert a quantity in product UOM (QtyOrdered, QtyDelivered, QtyInvoiced) to the UOM of the source order line (QtyEntered)
+     * @param sourceOrderLine
+     * @param quantity
+     * @return
+     */
+    private static BigDecimal convertToLineUOM(MOrderLine sourceOrderLine, BigDecimal quantity) {
+    	quantity = Optional.ofNullable(quantity).orElse(Env.ZERO);
+    	BigDecimal quantityOrdered = sourceOrderLine.getQtyOrdered();
+    	BigDecimal quantityEntered = sourceOrderLine.getQtyEntered();
+    	if (quantityOrdered != null && quantityOrdered.signum() != 0
+    			&& quantityEntered != null && quantityEntered.compareTo(quantityOrdered) != 0) {
+    		int precision = MUOM.getPrecision(sourceOrderLine.getCtx(), sourceOrderLine.getC_UOM_ID());
+    		quantity = quantity.multiply(quantityEntered)
+    			.divide(quantityOrdered, precision, RoundingMode.HALF_UP)
+    		;
+    	}
+    	return quantity;
     }
 
     /**

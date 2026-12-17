@@ -235,7 +235,8 @@ public class TabEntityLogic {
 			if (rs.next()) {
 				entityBuilder = org.spin.base.util.RecordUtil.convertResultSetToStruct(
 					table,
-					rs
+					rs,
+					org.spin.base.util.RecordUtil.getFieldDisplayTypes(tab)
 				);
 			}
 		} catch (Exception e) {
@@ -318,10 +319,9 @@ public class TabEntityLogic {
 
 		//	Add from reference
 		if(!Util.isEmpty(request.getRecordReferenceUuid(), true)) {
-			MQuery zoomQuery = org.spin.base.util.RecordUtil.referenceWhereClauseCache.get(
+			MQuery zoomQuery = org.spin.grpc.logic.RecordManagementServiceLogic.getReferenceQuery(
 				request.getRecordReferenceUuid()
 			);
-			//	TODO: When is null refresh cache
 			if (zoomQuery != null) {
 				final String referenceWhereClause = UserInterfaceLogic.getWhereClauseFromChildTab(
 					zoomQuery,
@@ -408,7 +408,7 @@ public class TabEntityLogic {
 		parsedSQL = LimitUtil.getQueryWithLimit(parsedSQL, limit, offset);
 		//	Add Order By
 		parsedSQL = parsedSQL + orderByClause;
-		builder = org.spin.base.util.RecordUtil.convertListEntitiesResult(table, parsedSQL, params);
+		builder = org.spin.base.util.RecordUtil.convertListEntitiesResult(table, parsedSQL, params, tab);
 
 		//	Count records, Set page token
 		count = CountUtil.countRecords(parsedCountSQL, tableName, params);

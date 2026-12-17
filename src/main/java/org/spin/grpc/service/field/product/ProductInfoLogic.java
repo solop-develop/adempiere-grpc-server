@@ -592,22 +592,54 @@ public class ProductInfoLogic {
 			+ "bp.Name AS Vendor, "
 			+ "pa.IsInstanceAttribute AS IsInstanceAttribute "
 		;
+		// Vendor join: always a single row per product, with its current vendor, so
+		// products with several M_Product_PO are never duplicated.
+		// A single M_Product_PO is picked (also when data has several IsCurrentVendor):
+		// with a session organization only it and organization 0 are visible, preferring
+		// the session organization; with organization 0 every organization is visible,
+		// preferring organization 0 and then the lowest organization. Ties are solved by
+		// the most recently created record.
+		// It is resolved with NOT EXISTS (no better record exists) instead of a sub-select
+		// with ORDER BY ... LIMIT 1, because MRole.addAccessSQL, CountUtil and LimitUtil
+		// cut the SQL at the first/last ORDER BY without looking at parentheses. Kept even
+		// after adempiere-base#701 (which fixes them) so it does not depend on that version.
+		final int orgId = Env.getAD_Org_ID(context);
+		final boolean isOrgRestricted = orgId > 0;
+		// session organization first (highest id); with organization 0, the lowest one first
+		final String sqlOrgBetter = isOrgRestricted ? "cppo.AD_Org_ID > ppo.AD_Org_ID" : "cppo.AD_Org_ID < ppo.AD_Org_ID";
+		List<Object> vendorJoinParameters = new ArrayList<>();
+		String sqlVendorJoin = "LEFT JOIN M_Product_PO AS ppo ON (ppo.M_Product_ID = p.M_Product_ID "
+			+ "AND ppo.IsCurrentVendor = 'Y' AND ppo.IsActive = 'Y' "
+			+ (isOrgRestricted ? "AND ppo.AD_Org_ID in (0, ?) " : "")
+			+ "AND NOT EXISTS ("
+				+ "SELECT 1 FROM M_Product_PO AS cppo "
+				+ "WHERE cppo.M_Product_ID = ppo.M_Product_ID "
+				+ "AND cppo.IsCurrentVendor = 'Y' AND cppo.IsActive = 'Y' "
+				+ (isOrgRestricted ? "AND cppo.AD_Org_ID in (0, ?) " : "")
+				+ "AND (" + sqlOrgBetter + " "
+					+ "OR (cppo.AD_Org_ID = ppo.AD_Org_ID AND (cppo.Created > ppo.Created "
+						+ "OR (cppo.Created = ppo.Created AND cppo.M_Product_PO_ID > ppo.M_Product_PO_ID))))"
+			+ ")) "
+		;
+		if (isOrgRestricted) {
+			// one for the joined record and one for the records compared against it
+			vendorJoinParameters.add(orgId);
+			vendorJoinParameters.add(orgId);
+		}
+
 		String sqlFrom = "FROM M_Product AS p "
 			+ "LEFT JOIN M_Product_Class AS pcl ON (pcl.M_Product_Class_ID = p.M_Product_Class_ID) "
 			+ "LEFT JOIN M_Product_Classification AS pcls ON (pcls.M_Product_Classification_ID = p.M_Product_Classification_ID) "
 			+ "LEFT JOIN M_Product_Group AS pg ON (pg.M_Product_Group_ID = p.M_Product_Group_ID) "
 			+ "LEFT JOIN M_Product_Category AS pc ON (pc.M_Product_Category_ID = p.M_Product_Category_ID) "
 			+ "LEFT JOIN C_UOM AS u ON (p.C_UOM_ID = u.C_UOM_ID) "
-			+ "LEFT JOIN M_Product_PO AS ppo ON (ppo.M_Product_ID = p.M_Product_ID AND ppo.IsCurrentVendor = 'Y' AND ppo.IsActive = 'Y' AND ppo.AD_Org_ID in (0, ?)) "
+			+ sqlVendorJoin
 			+ "LEFT JOIN C_BPartner AS bp ON (ppo.C_BPartner_ID = bp.C_BPartner_ID) "
 			+ "LEFT JOIN M_AttributeSet AS pa ON (pa.M_AttributeSet_ID = p.M_AttributeSet_ID) "
 		;
 
 		String sqlWhere = " WHERE p.AD_Client_ID = ? ";
-		List<Object> filtersList = new ArrayList<>();
-		filtersList.add(
-			Env.getAD_Org_ID(context)
-		);
+		List<Object> filtersList = new ArrayList<>(vendorJoinParameters);
 		filtersList.add(
 			Env.getAD_Client_ID(context)
 		);
@@ -624,14 +656,23 @@ public class ProductInfoLogic {
 				request.getSearchValue()
 			)
 		).strip();
-		if (!Util.isEmpty(searchValue, true)) {
-			sqlWhere += " AND ("
-				+ "UPPER(p.Value) LIKE '%' || UPPER(?) || '%' "
-				+ "OR UPPER(p.Name) LIKE '%' || UPPER(?) || '%' "
-				+ "OR UPPER(p.UPC) LIKE '%' || UPPER(?) || '%' "
-				+ "OR UPPER(p.SKU) LIKE '%' || UPPER(?) || '%' "
-				+ ") "
-			;
+		// Search in two phases: an exact (trimmed) match on Value/UPC/SKU wins; the partial
+		// match is used only when there is no exact one. The placeholder is replaced after
+		// the SQL is built, once it is known which phase applies.
+		final boolean isSearching = !Util.isEmpty(searchValue, true);
+		final String searchPlaceholder = "/*SEARCH_VALUE*/";
+		final String exactSearchWhere = "UPPER(TRIM(p.Value)) = UPPER(?) "
+			+ "OR UPPER(TRIM(p.UPC)) = UPPER(?) "
+			+ "OR UPPER(TRIM(p.SKU)) = UPPER(?) "
+		;
+		final String partialSearchWhere = "UPPER(p.Value) LIKE '%' || UPPER(?) || '%' "
+			+ "OR UPPER(p.Name) LIKE '%' || UPPER(?) || '%' "
+			+ "OR UPPER(p.UPC) LIKE '%' || UPPER(?) || '%' "
+			+ "OR UPPER(p.SKU) LIKE '%' || UPPER(?) || '%' "
+		;
+		final int searchParametersIndex = filtersList.size();
+		if (isSearching) {
+			sqlWhere += " AND (" + searchPlaceholder + ") ";
 			filtersList.add(searchValue);
 			filtersList.add(searchValue);
 			filtersList.add(searchValue);
@@ -744,15 +785,9 @@ public class ProductInfoLogic {
 			);
 			filtersList.add(isStocked);
 		}
-		// Vendor
+		// Vendor: match against the current vendor shown in the row (joined as ppo)
 		if (request.getVendorId() > 0) {
-			sqlWhere += " AND EXISTS("
-					+ "SELECT 1 FROM M_Product_PO AS ppo "
-					+ "WHERE ppo.C_BPartner_ID = ? "
-					+ "AND ppo.M_Product_ID = p.M_Product_ID "
-					// + "AND ppo.IsActive = 'Y' "
-				+ ")"
-			;
+			sqlWhere += " AND ppo.C_BPartner_ID = ? ";
 			filtersList.add(
 				request.getVendorId()
 			);
@@ -879,11 +914,31 @@ public class ProductInfoLogic {
 			sqlWithRoleAccess += " AND " + parsedValidationCode;
 		}
 
+		//	Resolve search phase
+		int exactCount = 0;
+		if (isSearching) {
+			List<Object> exactFiltersList = new ArrayList<>(filtersList);
+			for (int i = 0; i < 4; i++) {
+				exactFiltersList.remove(searchParametersIndex);
+			}
+			for (int i = 0; i < 3; i++) {
+				exactFiltersList.add(searchParametersIndex, searchValue);
+			}
+			final String sqlExact = sqlWithRoleAccess.replace(searchPlaceholder, exactSearchWhere);
+			exactCount = CountUtil.countRecords(sqlExact, Table_Name, "p", exactFiltersList);
+			if (exactCount > 0) {
+				sqlWithRoleAccess = sqlExact;
+				filtersList = exactFiltersList;
+			} else {
+				sqlWithRoleAccess = sqlWithRoleAccess.replace(searchPlaceholder, partialSearchWhere);
+			}
+		}
+
 		//	Count records
 		int pageNumber = LimitUtil.getPageNumber(SessionManager.getSessionUuid(), request.getPageToken());
 		int limit = LimitUtil.getPageSize(request.getPageSize());
 		int offset = (pageNumber - 1) * limit;
-		int count = CountUtil.countRecords(sqlWithRoleAccess, Table_Name, "p", filtersList);
+		int count = exactCount > 0 ? exactCount : CountUtil.countRecords(sqlWithRoleAccess, Table_Name, "p", filtersList);
 		//	Set page token
 		String nexPageToken = null;
 		if(LimitUtil.isValidNextPageToken(count, offset, limit)) {

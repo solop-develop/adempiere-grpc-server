@@ -102,6 +102,7 @@ import org.spin.pos.service.cash.CashManagement;
 import org.spin.pos.service.cash.CashServiceLogic;
 import org.spin.pos.service.cash.CashUtil;
 import org.spin.pos.service.cash.CollectingManagement;
+import org.spin.pos.service.cash.OnlineCashClosingLogic;
 import org.spin.pos.service.customer.CustomerServiceLogic;
 import org.spin.pos.service.order.OrderManagement;
 import org.spin.pos.service.order.OrderServiceLogic;
@@ -111,6 +112,7 @@ import org.spin.pos.service.order.RMAUtil;
 import org.spin.pos.service.order.ReturnSalesOrder;
 import org.spin.pos.service.order.ShipmentUtil;
 import org.spin.pos.service.payment.GiftCardManagement;
+import org.spin.pos.service.payment.InstallmentManagement;
 import org.spin.pos.service.payment.PaymentConvertUtil;
 import org.spin.pos.service.payment.PaymentServiceLogic;
 import org.spin.pos.service.pos.POS;
@@ -988,6 +990,25 @@ public class PointOfSalesForm extends StoreImplBase {
 		try {
 			ListAvailablePaymentMethodsResponse.Builder tenderTypes = listPaymentMethods(request);
 			responseObserver.onNext(tenderTypes.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+	@Override
+	public void listInstallmentOptions(ListInstallmentOptionsRequest request,
+			StreamObserver<ListInstallmentOptionsResponse> responseObserver) {
+		try {
+			ListInstallmentOptionsResponse.Builder installmentOptions = InstallmentManagement.listInstallmentOptions(request);
+			responseObserver.onNext(installmentOptions.build());
 			responseObserver.onCompleted();
 		} catch (Exception e) {
 			log.warning(e.getLocalizedMessage());
@@ -2225,7 +2246,71 @@ public class PointOfSalesForm extends StoreImplBase {
 		}
 	}
 
+	/**
+	 * get: "/point-of-sales/{pos_id}/cash/{id}/online/processors"
+	 */
+	@Override
+	public void listOnlineCashClosingProcessors(ListOnlineCashClosingProcessorsRequest request, StreamObserver<ListOnlineCashClosingProcessorsResponse> responseObserver) {
+		try {
+			log.fine("List Online Cash Closing Processors = " + request);
+			ListOnlineCashClosingProcessorsResponse.Builder builder = OnlineCashClosingLogic.listOnlineCashClosingProcessors(request);
+			responseObserver.onNext(builder.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
 
+	/**
+	 * get: "/point-of-sales/{pos_id}/online-cash-closings"
+	 */
+	@Override
+	public void listOnlineCashClosings(ListOnlineCashClosingsRequest request, StreamObserver<ListOnlineCashClosingsResponse> responseObserver) {
+		try {
+			log.fine("List Online Cash Closings = " + request);
+			ListOnlineCashClosingsResponse.Builder builder = OnlineCashClosingLogic.listOnlineCashClosings(request);
+			responseObserver.onNext(builder.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+	/**
+	 * get: "/point-of-sales/{pos_id}/cash-closings"
+	 */
+	@Override
+	public void listCashClosings(ListCashClosingsRequest request, StreamObserver<ListCashClosingsResponse> responseObserver) {
+		try {
+			log.fine("List Cash Closings = " + request);
+			ListCashClosingsResponse.Builder builder = OnlineCashClosingLogic.listCashClosings(request);
+			responseObserver.onNext(builder.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
 
 	@Override
 	public void listAvailableSellers(ListAvailableSellersRequest request, StreamObserver<ListAvailableSellersResponse> responseObserver) {
@@ -2489,7 +2574,7 @@ public class PointOfSalesForm extends StoreImplBase {
 				NumberManager.getBigDecimalFromString(
 					request.getQuantity()
 				),
-				request.getDescription()
+				request.hasDescription() ? request.getDescription() : null
 			);
 			RMALine.Builder returnLine = RMAConvertUtil.convertRMALine(rmaLine);
 			responseObserver.onNext(returnLine.build());
@@ -4649,6 +4734,10 @@ public class PointOfSalesForm extends StoreImplBase {
 
 			payment.setPayAmt(paymentAmount);
 			payment.setOverUnderAmt(Env.ZERO);
+			//	Installment Option (Cuotas), keep current option when it is not sent
+			if (request.getInstallmentOptionId() > 0) {
+				InstallmentManagement.setInstallmentOption(payment, request.getInstallmentOptionId(), transactionName);
+			}
 			CashUtil.setCurrentDate(payment);
 			payment.saveEx(transactionName);
 			maybePayment.set(payment);

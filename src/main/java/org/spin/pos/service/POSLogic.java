@@ -821,16 +821,35 @@ public class POSLogic {
 				.setClient_ID()
 				.setOnlyActiveRecords(true)
 				;
+		final boolean isIncludeNotAvailable = request.getIsIncludeNotAvailable();
 		query
+				.setOrderBy(I_C_OrderLine.COLUMNNAME_Line)
 				.setLimit(limit, offset)
 				.<MOrderLine>list()
 				.forEach(line -> {
-					BigDecimal returnedQty = RMAUtil.getReturnedQuantity(line.getC_OrderLine_ID());
-					BigDecimal availableQty = Optional.ofNullable(line.getQtyEntered()).orElse(Env.ZERO).subtract(Optional.ofNullable(returnedQty).orElse(Env.ZERO));
-					if (availableQty.signum() <= 0) {
+					//	Same limit used when the line is added to the return: delivered (or invoiced) quantity less the returned
+					BigDecimal returnableQty = Optional.ofNullable(RMAUtil.getReturnableSourceQuantity(line, null)).orElse(Env.ZERO);
+					BigDecimal returnedQty = Optional.ofNullable(RMAUtil.getReturnedQuantity(line.getC_OrderLine_ID())).orElse(Env.ZERO);
+					BigDecimal availableQty = RMAUtil.getPendingQuantityToReturn(returnableQty, returnedQty);
+					boolean isAvailable = availableQty.signum() > 0;
+					if (!isAvailable && !isIncludeNotAvailable) {
 						return;
 					}
-					AvailableOrderLine.Builder availableOrderLineBuilder = POSConvertUtil.convertAvailableOrderLine(line, availableQty);
+					AvailableOrderLine.Builder availableOrderLineBuilder = POSConvertUtil.convertAvailableOrderLine(
+						line,
+						isAvailable ? availableQty : Env.ZERO
+					)
+						.setQuantity(
+							NumberManager.getBigDecimalToString(line.getQtyEntered())
+						)
+						.setReturnableQuantity(
+							NumberManager.getBigDecimalToString(returnableQty)
+						)
+						.setReturnedQuantity(
+							NumberManager.getBigDecimalToString(returnedQty)
+						)
+						.setIsAvailable(isAvailable)
+					;
 					builder.addOrderLines(availableOrderLineBuilder);
 				});
 		//

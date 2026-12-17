@@ -101,6 +101,28 @@ public class WorkflowUtil {
 
 
 
+	/**
+	 * Is a document table, flagged as `IsDocument` on dictionary or with a `DocAction`
+	 * column that runs a workflow, the same criteria used by ZK UI to open the document actions
+	 * @param table
+	 * @return
+	 */
+	public static boolean isDocumentTable(MTable table) {
+		if (table == null) {
+			return false;
+		}
+		if (table.isDocument()) {
+			return true;
+		}
+		MColumn column = table.getColumn(I_C_Order.COLUMNNAME_DocAction);
+		if (column == null || column.getAD_Process_ID() <= 0) {
+			return false;
+		}
+		MProcess process = MProcess.get(Env.getCtx(), column.getAD_Process_ID());
+		return process != null && process.getAD_Workflow_ID() > 0;
+	}
+
+
 	public static ProcessLog.Builder startWorkflow(String tableName, int recordId, String documentAction) {
 		// validate and get table
 		final MTable table = RecordUtil.validateAndGetTable(
@@ -115,7 +137,7 @@ public class WorkflowUtil {
 		;
 
 		try {
-			if (!table.isDocument()) {
+			if (!isDocumentTable(table)) {
 				throw new AdempiereException("@NotValid@ @AD_Table_ID@ @IsDocument@@");
 			}
 			if (recordId <= 0) {
