@@ -16,8 +16,12 @@ java {
 
 def grpcVersion = '1.63.0'
 def protobufVersion = '3.25.3'
-def adempiereCoreVersion = '1.9.0'
-
+// Versions that differ per branch (develop vs release/*) live in release-versions.properties.
+// The merge forward of a release/* branch into develop always keeps develop's copy of that file.
+def releaseVersions = new Properties()
+file('release-versions.properties').withInputStream { releaseVersions.load(it) }
+def adempiereCoreVersion = releaseVersions.getProperty('adempiereCoreVersion')
+def solopCoreVersion = releaseVersions.getProperty('solopCoreVersion')
 def descriptorFile = "adempiere-grpc-server.dsc"
 def javaMainClass = "org.spin.server.AllInOneServices"
 
@@ -80,7 +84,7 @@ dependencies {
 	//	warehouse-light, distribution-light, wms-light, additional-reports, intercompany-management,
 	//	delivery-management-service, adempiere-webhook, external-store, core-tools, luy, payroll-light
 	//	and adempiere-firebase-connector
-	implementation "com.solop.adempiere.tools:solop-core:4.3.1-SNAPSHOT"
+	implementation "com.solop.adempiere.tools:solop-core:${solopCoreVersion}"
 	//	Password hashing: same BCryptPasswordEncoder used by Sabana (Spring Boot 3.5.x -> Spring Security 6.5.x)
 	implementation "org.springframework.security:spring-security-crypto:6.5.7"
 }
