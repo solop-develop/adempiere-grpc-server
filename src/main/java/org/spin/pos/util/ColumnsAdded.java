@@ -50,6 +50,8 @@ public interface ColumnsAdded {
 	String COLUMNNAME_WriteOffPercentageTolerance = "WriteOffPercentageTolerance";
 	String COLUMNNAME_IsAllowsWriteOffAmount = "IsAllowsWriteOffAmount";
 	String COLUMNNAME_IsAllowsCustomerTemplate = "IsAllowsCustomerTemplate";
+	/**	POS Business Partner Template (C_POSBPTemplate)	*/
+	String COLUMNNAME_IsAddressMandatory = "IsAddressMandatory";
 	String COLUMNNAME_IsAllowsApplyShemaDiscount = "IsAllowsApplyShemaDiscount";
 	String COLUMNNAME_MaximumShemaDiscountAllowed = "MaximumShemaDiscountAllowed";
 	/**	Main POS Definition	*/
