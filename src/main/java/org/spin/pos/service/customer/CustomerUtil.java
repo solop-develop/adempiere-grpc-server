@@ -1,8 +1,13 @@
 package org.spin.pos.service.customer;
 
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 import org.adempiere.core.domains.models.I_C_BPartner;
 import org.adempiere.core.domains.models.I_C_POS;
@@ -127,9 +132,108 @@ public class CustomerUtil {
 		return posCustomerTemplate.get_ValueAsBoolean(ColumnsAdded.COLUMNNAME_IsAddressMandatory);
 	}
 
+	/**	Address captures always mandatory when they are displayed by the country: address 1, city and region	*/
+	private static final List<String> FIXED_MANDATORY_CAPTURES = Arrays.asList("A1", "C", "R");
+	/**	Address captures entered as text	*/
+	private static final List<String> TEXT_CAPTURES = Arrays.asList("A1", "A2", "A3", "A4", "C", "P", "A");
+	/**	Captures displayed when the country has no capture sequence	*/
+	private static final String DEFAULT_CAPTURE_SEQUENCE = "@A1@ @A2@ @A3@ @A4@ @C@ @R@ @P@ @A@ @CO@";
+	/**	Capture of sequence, e.g. "@A1@" or "@A1!@" (mandatory)	*/
+	private static final Pattern CAPTURE_PATTERN = Pattern.compile("@([A-Z0-9]+)(!?)@");
+
 	/**
-	 * Validate that every address has the data required to create a customer with a mandatory address:
-	 * address 1, city, country and region (when the country has regions)
+	 * Get the captures displayed by the country (key) and if they are marked as mandatory with "!" (value)
+	 * @param country
+	 * @return ordered map capture -> is mandatory
+	 */
+	private static Map<String, Boolean> getCountryCaptures(MCountry country) {
+		String captureSequence = country.getCaptureSequence();
+		if (Util.isEmpty(captureSequence, true)) {
+			captureSequence = DEFAULT_CAPTURE_SEQUENCE;
+		}
+		Map<String, Boolean> captures = new LinkedHashMap<>();
+		Matcher matcher = CAPTURE_PATTERN.matcher(captureSequence);
+		while (matcher.find()) {
+			String capture = matcher.group(1);
+			if ("R".equals(capture) && !country.isHasRegion()) {
+				// region is not displayed when the country does not use regions
+				continue;
+			}
+			captures.put(capture, !Util.isEmpty(matcher.group(2)));
+		}
+		return captures;
+	}
+
+	/**
+	 * Has value the capture on the address request
+	 * @param address
+	 * @param capture
+	 * @return
+	 */
+	private static boolean isFilledCapture(AddressRequest address, String capture) {
+		switch (capture) {
+			case "A1":
+				return !Util.isEmpty(address.getAddress1(), true);
+			case "A2":
+				return !Util.isEmpty(address.getAddress2(), true);
+			case "A3":
+				return !Util.isEmpty(address.getAddress3(), true);
+			case "A4":
+				return !Util.isEmpty(address.getAddress4(), true);
+			case "C":
+				return address.getCityId() > 0 || !Util.isEmpty(address.getCityName(), true);
+			case "R":
+				return address.getRegionId() > 0;
+			case "P":
+				return !Util.isEmpty(address.getPostalCode(), true);
+			case "A":
+				return !Util.isEmpty(address.getPostalCodeAdditional(), true);
+			case "CO":
+				return address.getCountryId() > 0;
+			default:
+				return true;
+		}
+	}
+
+	/**
+	 * Get the label of the capture to show it on the error message
+	 * @param country
+	 * @param capture
+	 * @return
+	 */
+	private static String getCaptureLabel(MCountry country, String capture) {
+		switch (capture) {
+			case "A1":
+				return "@Address1@";
+			case "A2":
+				return "@Address2@";
+			case "A3":
+				return "@Address3@";
+			case "A4":
+				return "@Address4@";
+			case "C":
+				return "@City@";
+			case "R":
+				// use the region name of the country (e.g. "Departamento") when it is defined
+				if (!Util.isEmpty(country.getRegionName(), true)) {
+					return country.getRegionName();
+				}
+				return "@C_Region_ID@";
+			case "P":
+				return "@Postal@";
+			case "A":
+				return "@Postal_Add@";
+			default:
+				return "@C_Country_ID@";
+		}
+	}
+
+	/**
+	 * Validate the addresses of a customer created with a POS template that requires the address.
+	 * For each address, based on the capture sequence of its country:
+	 * - country, the captures marked as mandatory ("!") and the displayed address 1, city and region (if the country uses regions) are mandatory;
+	 * - when the country does not display address 1, city or region: at least one displayed text field;
+	 * - when the country does not display text fields either: at least one displayed field besides the country.
 	 * @param addresses
 	 * @throws AdempiereException with the missing fields
 	 */
@@ -139,25 +243,41 @@ public class CustomerUtil {
 			throw new AdempiereException("@FillMandatory@ @C_Location_ID@");
 		}
 		addresses.forEach(address -> {
-			List<String> missingFields = new ArrayList<>();
 			if (address.getCountryId() <= 0) {
-				missingFields.add("@C_Country_ID@");
+				throw new AdempiereException("@C_Location_ID@ - @FillMandatory@@C_Country_ID@");
 			}
-			if (Util.isEmpty(address.getAddress1(), true)) {
-				missingFields.add("@Address1@");
+			MCountry country = MCountry.get(Env.getCtx(), address.getCountryId());
+			if (country == null || country.getC_Country_ID() <= 0) {
+				throw new AdempiereException("@C_Country_ID@ @NotFound@");
 			}
-			if (address.getCityId() <= 0 && Util.isEmpty(address.getCityName(), true)) {
-				missingFields.add("@City@");
-			}
-			if (address.getCountryId() > 0 && address.getRegionId() <= 0) {
-				MCountry country = MCountry.get(Env.getCtx(), address.getCountryId());
-				if (country != null && country.isHasRegion()) {
-					// use the region name of the country (e.g. "Departamento") when it is defined
-					String regionLabel = country.getRegionName();
-					if (Util.isEmpty(regionLabel, true)) {
-						regionLabel = "@C_Region_ID@";
-					}
-					missingFields.add(regionLabel);
+			Map<String, Boolean> captures = getCountryCaptures(country);
+			List<String> missingFields = new ArrayList<>();
+			captures.forEach((capture, isMarkedMandatory) -> {
+				boolean isMandatory = isMarkedMandatory || FIXED_MANDATORY_CAPTURES.contains(capture);
+				if (isMandatory && !isFilledCapture(address, capture)) {
+					missingFields.add(getCaptureLabel(country, capture));
+				}
+			});
+			boolean isDisplayedFixedCapture = captures.keySet().stream()
+				.anyMatch(FIXED_MANDATORY_CAPTURES::contains);
+			if (missingFields.isEmpty() && !isDisplayedFixedCapture) {
+				// at least one displayed text field, or at least one displayed field besides the country
+				List<String> optionalCaptures = captures.keySet().stream()
+					.filter(TEXT_CAPTURES::contains)
+					.collect(Collectors.toList());
+				if (optionalCaptures.isEmpty()) {
+					optionalCaptures = captures.keySet().stream()
+						.filter(capture -> !"CO".equals(capture))
+						.collect(Collectors.toList());
+				}
+				boolean isAnyFilled = optionalCaptures.isEmpty()
+					|| optionalCaptures.stream().anyMatch(capture -> isFilledCapture(address, capture));
+				if (!isAnyFilled) {
+					// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 2 / Código Postal"
+					String fields = optionalCaptures.stream()
+						.map(capture -> getCaptureLabel(country, capture))
+						.collect(Collectors.joining(" / "));
+					throw new AdempiereException("@C_Location_ID@ - @FillMandatory@" + fields);
 				}
 			}
 			if (!missingFields.isEmpty()) {
