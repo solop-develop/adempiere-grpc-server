@@ -20,6 +20,7 @@ import org.compiere.model.MLocation;
 import org.compiere.model.MTable;
 import org.compiere.model.MUser;
 import org.compiere.model.PO;
+import org.compiere.model.POInfo;
 import org.compiere.model.Query;
 import org.compiere.util.Env;
 import org.compiere.util.Util;
@@ -95,6 +96,39 @@ public class CustomerUtil {
 
 	/**	POS Business Partner Template table	*/
 	public static final String TABLE_NAME_POS_BP_TEMPLATE = "C_POSBPTemplate";
+
+	/**
+	 * Has the POS any active Business Partner Template with mandatory address.
+	 * The customer does not keep the template used to create it, so the addresses edited
+	 * from the POS are validated when any template of the POS requires the address.
+	 * It is false when the table or the IsAddressMandatory column does not exist (migration not applied).
+	 * @param posId
+	 * @return
+	 */
+	public static boolean isAddressMandatoryOnPOS(int posId) {
+		if (posId <= 0) {
+			return false;
+		}
+		int tableId = MTable.getTable_ID(TABLE_NAME_POS_BP_TEMPLATE);
+		if (tableId <= 0) {
+			return false;
+		}
+		POInfo posTemplateInfo = POInfo.getPOInfo(Env.getCtx(), tableId);
+		if (posTemplateInfo == null || posTemplateInfo.getColumnIndex(ColumnsAdded.COLUMNNAME_IsAddressMandatory) < 0) {
+			return false;
+		}
+		return new Query(
+			Env.getCtx(),
+			TABLE_NAME_POS_BP_TEMPLATE,
+			I_C_POS.COLUMNNAME_C_POS_ID + " = ? AND " + ColumnsAdded.COLUMNNAME_IsAddressMandatory + " = 'Y'",
+			null
+		)
+			.setParameters(posId)
+			.setClient_ID()
+			.setOnlyActiveRecords(true)
+			.match()
+		;
+	}
 
 	/**
 	 * Get the active POS Business Partner Template of a business partner for a POS
