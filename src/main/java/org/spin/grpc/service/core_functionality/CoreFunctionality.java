@@ -141,6 +141,16 @@ public class CoreFunctionality extends CoreFunctionalityImplBase {
 					Version.IMPLEMENTATION_VERSION
 				)
 			)
+			.setBackendAdempiereBaseVersion(
+				TextManager.getValidString(
+					Version.ADEMPIERE_BASE_VERSION
+				)
+			)
+			.setBackendSolopCoreVersion(
+				TextManager.getValidString(
+					Version.SOLOP_CORE_VERSION
+				)
+			)
 			.setLogoUrl(
 				TextManager.getValidString(
 					System.getenv("SYSTEM_LOGO_URL")
