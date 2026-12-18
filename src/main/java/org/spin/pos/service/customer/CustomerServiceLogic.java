@@ -684,6 +684,10 @@ public class CustomerServiceLogic {
 				 		}
 					} else {
 						//	Create new
+						//	Validate mandatory address, the same as an edited address
+						CustomerUtil.validateMandatoryAddresses(
+							Arrays.asList(address)
+						);
 						Optional<MBPartnerLocation> maybeTemplateLocation = Arrays.asList(businessPartner.getLocations(false)).stream().findFirst();
 						if(!maybeTemplateLocation.isPresent()) {
 							throw new AdempiereException("@C_BPartnerCashTrx_ID@ @C_BPartner_Location_ID@ @NotFound@");
