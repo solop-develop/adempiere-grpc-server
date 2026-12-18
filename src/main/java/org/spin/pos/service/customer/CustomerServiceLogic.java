@@ -559,6 +559,8 @@ public class CustomerServiceLogic {
 		if(!AccessManagement.getBooleanValueFromPOS(pos, Env.getAD_User_ID(Env.getCtx()), ColumnsAdded.COLUMNNAME_IsAllowsModifyCustomer)) {
 			throw new AdempiereException("@POS.ModifyCustomerNotAllowed@");
 		}
+		//	Validate the edited addresses only when a template of the POS requires the address
+		final boolean isAddressMandatory = CustomerUtil.isAddressMandatoryOnPOS(pos.getC_POS_ID());
 		//	Customer Uuid
 		if(request.getId() <= 0) {
 			throw new AdempiereException("@C_BPartner_ID@ @IsMandatory@");
@@ -638,7 +640,9 @@ public class CustomerServiceLogic {
 						Optional.ofNullable(address.getAddress4()).ifPresent(addressValue -> location.setAddress4(addressValue));
 						Optional.ofNullable(address.getPostalCode()).ifPresent(postalCode -> location.setPostal(postalCode));
 						//	Validate mandatory address when it is changed
-						CustomerUtil.validateMandatoryLocation(location);
+						if (isAddressMandatory) {
+							CustomerUtil.validateMandatoryLocation(location);
+						}
 						//	Save
 						location.saveEx(transactionName);
 						//	Update business partner location
@@ -685,9 +689,11 @@ public class CustomerServiceLogic {
 					} else {
 						//	Create new
 						//	Validate mandatory address, the same as an edited address
-						CustomerUtil.validateMandatoryAddresses(
-							Arrays.asList(address)
-						);
+						if (isAddressMandatory) {
+							CustomerUtil.validateMandatoryAddresses(
+								Arrays.asList(address)
+							);
+						}
 						Optional<MBPartnerLocation> maybeTemplateLocation = Arrays.asList(businessPartner.getLocations(false)).stream().findFirst();
 						if(!maybeTemplateLocation.isPresent()) {
 							throw new AdempiereException("@C_BPartnerCashTrx_ID@ @C_BPartner_Location_ID@ @NotFound@");
