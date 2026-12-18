@@ -336,6 +336,49 @@ public class CustomerUtil {
 	}
 
 	/**
+	 * Columns of the location data validated as mandatory address
+	 */
+	private static final List<String> ADDRESS_DATA_COLUMNS = Arrays.asList(
+		MLocation.COLUMNNAME_Address1, MLocation.COLUMNNAME_Address2,
+		MLocation.COLUMNNAME_Address3, MLocation.COLUMNNAME_Address4,
+		MLocation.COLUMNNAME_City, MLocation.COLUMNNAME_C_City_ID,
+		MLocation.COLUMNNAME_C_Region_ID, MLocation.COLUMNNAME_C_Country_ID,
+		MLocation.COLUMNNAME_Postal, MLocation.COLUMNNAME_Postal_Add
+	);
+
+	/**
+	 * Normalize a value of the location to compare it, empty text is the same as null
+	 * @param value
+	 * @return
+	 */
+	private static Object normalizeAddressValue(Object value) {
+		if (value instanceof String && Util.isEmpty((String) value, true)) {
+			return null;
+		}
+		return value;
+	}
+
+	/**
+	 * Has changed the address data of the location, a null value replaced by an empty text is not a change
+	 * (the POS sends empty text for the address fields without value)
+	 * @param location
+	 * @return
+	 */
+	private static boolean isAddressDataChanged(MLocation location) {
+		if (location == null) {
+			return false;
+		}
+		return ADDRESS_DATA_COLUMNS.stream().anyMatch(columnName -> {
+			Object oldValue = normalizeAddressValue(location.get_ValueOld(columnName));
+			Object newValue = normalizeAddressValue(location.get_Value(columnName));
+			if (oldValue == null) {
+				return newValue != null;
+			}
+			return !oldValue.equals(newValue);
+		});
+	}
+
+	/**
 	 * Validate the resulting location of a customer address that is updated from the POS,
 	 * only when its data changes, so an existing incomplete address does not block other updates
 	 * @see #validateMandatoryAddress(int, Predicate)
@@ -343,7 +386,7 @@ public class CustomerUtil {
 	 * @throws AdempiereException with the missing fields
 	 */
 	public static void validateMandatoryLocation(MLocation location) {
-		if (location == null || !location.is_Changed()) {
+		if (!isAddressDataChanged(location)) {
 			return;
 		}
 		validateMandatoryAddress(
