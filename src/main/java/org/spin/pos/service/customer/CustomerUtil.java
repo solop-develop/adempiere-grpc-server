@@ -135,7 +135,8 @@ public class CustomerUtil {
 	 */
 	public static void validateMandatoryAddresses(List<AddressRequest> addresses) {
 		if (addresses == null || addresses.isEmpty()) {
-			throw new AdempiereException("@C_Location_ID@ @IsMandatory@");
+			// e.g. "Llenar campos obligatorios: Localización / Dirección"
+			throw new AdempiereException("@FillMandatory@ @C_Location_ID@");
 		}
 		addresses.forEach(address -> {
 			List<String> missingFields = new ArrayList<>();
@@ -151,12 +152,18 @@ public class CustomerUtil {
 			if (address.getCountryId() > 0 && address.getRegionId() <= 0) {
 				MCountry country = MCountry.get(Env.getCtx(), address.getCountryId());
 				if (country != null && country.isHasRegion()) {
-					missingFields.add("@C_Region_ID@");
+					// use the region name of the country (e.g. "Departamento") when it is defined
+					String regionLabel = country.getRegionName();
+					if (Util.isEmpty(regionLabel, true)) {
+						regionLabel = "@C_Region_ID@";
+					}
+					missingFields.add(regionLabel);
 				}
 			}
 			if (!missingFields.isEmpty()) {
+				// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 1, Ciudad, Departamento"
 				throw new AdempiereException(
-					"@C_Location_ID@ @IsMandatory@: " + String.join(", ", missingFields)
+					"@C_Location_ID@ - @FillMandatory@" + String.join(", ", missingFields)
 				);
 			}
 		});
