@@ -71,6 +71,16 @@ public class CustomerServiceLogic {
 		if (template == null || template.getC_BPartner_ID() <= 0) {
 			throw new AdempiereException("@C_BPartnerCashTrx_ID@ @NotFound@");
 		}
+		//	Validate mandatory address defined on POS Business Partner Template
+		PO posCustomerTemplate = CustomerUtil.getPOSCustomerTemplate(
+			pos.getC_POS_ID(),
+			template.getC_BPartner_ID()
+		);
+		if (CustomerUtil.isAddressMandatory(posCustomerTemplate)) {
+			CustomerUtil.validateMandatoryAddresses(
+				request.getAddressesList()
+			);
+		}
 
 		// copy and clear values by termplate
 		PO.copyValues(template, businessPartner);
