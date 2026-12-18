@@ -1657,6 +1657,7 @@ message CustomerTemplate {
 	string key = 2;
 	string name = 3;
 	bool is_pos_required_pin = 4;
+	bool is_address_mandatory = 5;
 }
 message ListCustomerTemplatesResponse {
 	int64 record_count = 1;

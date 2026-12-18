@@ -69,6 +69,9 @@ public class CustomerConvertUtil {
 					I_C_POS.COLUMNNAME_IsPOSRequiredPIN
 				)
 			)
+			.setIsAddressMandatory(
+				CustomerUtil.isAddressMandatory(posCustomerTemplate)
+			)
 		;
 
 		return builder;
