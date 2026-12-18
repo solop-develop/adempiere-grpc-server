@@ -741,7 +741,8 @@ public class CustomerServiceLogic {
 			.setParameters(parameters)
 			.setOnlyActiveRecords(true)
 			.setClient_ID()
-			.setApplyAccessFilter(MRole.SQL_FULLYQUALIFIED, MRole.SQL_RO)
+			// Templates are POS configuration: access to the POS is already validated,
+			// so the role access (table/record/dependent rules) must not hide them
 			.setOrderBy(I_AD_PrintFormatItem.COLUMNNAME_SeqNo)
 		;
 
