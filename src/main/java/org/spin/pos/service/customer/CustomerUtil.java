@@ -5,6 +5,7 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -15,6 +16,7 @@ import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MBPartnerLocation;
 import org.compiere.model.MColumn;
 import org.compiere.model.MCountry;
+import org.compiere.model.MLocation;
 import org.compiere.model.MTable;
 import org.compiere.model.MUser;
 import org.compiere.model.PO;
@@ -229,11 +231,94 @@ public class CustomerUtil {
 	}
 
 	/**
-	 * Validate the addresses of a customer created with a POS template that requires the address.
-	 * For each address, based on the capture sequence of its country:
+	 * Has value the capture on the location
+	 * @param location
+	 * @param capture
+	 * @return
+	 */
+	private static boolean isFilledCapture(MLocation location, String capture) {
+		switch (capture) {
+			case "A1":
+				return !Util.isEmpty(location.getAddress1(), true);
+			case "A2":
+				return !Util.isEmpty(location.getAddress2(), true);
+			case "A3":
+				return !Util.isEmpty(location.getAddress3(), true);
+			case "A4":
+				return !Util.isEmpty(location.getAddress4(), true);
+			case "C":
+				return location.getC_City_ID() > 0 || !Util.isEmpty(location.getCity(), true);
+			case "R":
+				return location.getC_Region_ID() > 0;
+			case "P":
+				return !Util.isEmpty(location.getPostal(), true);
+			case "A":
+				return !Util.isEmpty(location.getPostal_Add(), true);
+			case "CO":
+				return location.getC_Country_ID() > 0;
+			default:
+				return true;
+		}
+	}
+
+	/**
+	 * Validate the mandatory address data based on the capture sequence of its country:
 	 * - country, the captures marked as mandatory ("!") and the displayed address 1, city and region (if the country uses regions) are mandatory;
 	 * - when the country does not display address 1, city or region: at least one displayed text field;
 	 * - when the country does not display text fields either: at least one displayed field besides the country.
+	 * @param countryId
+	 * @param isFilled capture -> has value
+	 * @throws AdempiereException with the missing fields
+	 */
+	private static void validateMandatoryAddress(int countryId, Predicate<String> isFilled) {
+		if (countryId <= 0) {
+			throw new AdempiereException("@C_Location_ID@ - @FillMandatory@@C_Country_ID@");
+		}
+		MCountry country = MCountry.get(Env.getCtx(), countryId);
+		if (country == null || country.getC_Country_ID() <= 0) {
+			throw new AdempiereException("@C_Country_ID@ @NotFound@");
+		}
+		Map<String, Boolean> captures = getCountryCaptures(country);
+		List<String> missingFields = new ArrayList<>();
+		captures.forEach((capture, isMarkedMandatory) -> {
+			boolean isMandatory = isMarkedMandatory || FIXED_MANDATORY_CAPTURES.contains(capture);
+			if (isMandatory && !isFilled.test(capture)) {
+				missingFields.add(getCaptureLabel(country, capture));
+			}
+		});
+		boolean isDisplayedFixedCapture = captures.keySet().stream()
+			.anyMatch(FIXED_MANDATORY_CAPTURES::contains);
+		if (missingFields.isEmpty() && !isDisplayedFixedCapture) {
+			// at least one displayed text field, or at least one displayed field besides the country
+			List<String> optionalCaptures = captures.keySet().stream()
+				.filter(TEXT_CAPTURES::contains)
+				.collect(Collectors.toList());
+			if (optionalCaptures.isEmpty()) {
+				optionalCaptures = captures.keySet().stream()
+					.filter(capture -> !"CO".equals(capture))
+					.collect(Collectors.toList());
+			}
+			boolean isAnyFilled = optionalCaptures.isEmpty()
+				|| optionalCaptures.stream().anyMatch(isFilled);
+			if (!isAnyFilled) {
+				// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 2 / Código Postal"
+				String fields = optionalCaptures.stream()
+					.map(capture -> getCaptureLabel(country, capture))
+					.collect(Collectors.joining(" / "));
+				throw new AdempiereException("@C_Location_ID@ - @FillMandatory@" + fields);
+			}
+		}
+		if (!missingFields.isEmpty()) {
+			// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 1, Ciudad, Departamento"
+			throw new AdempiereException(
+				"@C_Location_ID@ - @FillMandatory@" + String.join(", ", missingFields)
+			);
+		}
+	}
+
+	/**
+	 * Validate the addresses of a customer created with a POS template that requires the address
+	 * @see #validateMandatoryAddress(int, Predicate)
 	 * @param addresses
 	 * @throws AdempiereException with the missing fields
 	 */
@@ -243,50 +328,28 @@ public class CustomerUtil {
 			throw new AdempiereException("@FillMandatory@ @C_Location_ID@");
 		}
 		addresses.forEach(address -> {
-			if (address.getCountryId() <= 0) {
-				throw new AdempiereException("@C_Location_ID@ - @FillMandatory@@C_Country_ID@");
-			}
-			MCountry country = MCountry.get(Env.getCtx(), address.getCountryId());
-			if (country == null || country.getC_Country_ID() <= 0) {
-				throw new AdempiereException("@C_Country_ID@ @NotFound@");
-			}
-			Map<String, Boolean> captures = getCountryCaptures(country);
-			List<String> missingFields = new ArrayList<>();
-			captures.forEach((capture, isMarkedMandatory) -> {
-				boolean isMandatory = isMarkedMandatory || FIXED_MANDATORY_CAPTURES.contains(capture);
-				if (isMandatory && !isFilledCapture(address, capture)) {
-					missingFields.add(getCaptureLabel(country, capture));
-				}
-			});
-			boolean isDisplayedFixedCapture = captures.keySet().stream()
-				.anyMatch(FIXED_MANDATORY_CAPTURES::contains);
-			if (missingFields.isEmpty() && !isDisplayedFixedCapture) {
-				// at least one displayed text field, or at least one displayed field besides the country
-				List<String> optionalCaptures = captures.keySet().stream()
-					.filter(TEXT_CAPTURES::contains)
-					.collect(Collectors.toList());
-				if (optionalCaptures.isEmpty()) {
-					optionalCaptures = captures.keySet().stream()
-						.filter(capture -> !"CO".equals(capture))
-						.collect(Collectors.toList());
-				}
-				boolean isAnyFilled = optionalCaptures.isEmpty()
-					|| optionalCaptures.stream().anyMatch(capture -> isFilledCapture(address, capture));
-				if (!isAnyFilled) {
-					// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 2 / Código Postal"
-					String fields = optionalCaptures.stream()
-						.map(capture -> getCaptureLabel(country, capture))
-						.collect(Collectors.joining(" / "));
-					throw new AdempiereException("@C_Location_ID@ - @FillMandatory@" + fields);
-				}
-			}
-			if (!missingFields.isEmpty()) {
-				// e.g. "Localización / Dirección - Llenar campos obligatorios: Dirección 1, Ciudad, Departamento"
-				throw new AdempiereException(
-					"@C_Location_ID@ - @FillMandatory@" + String.join(", ", missingFields)
-				);
-			}
+			validateMandatoryAddress(
+				address.getCountryId(),
+				capture -> isFilledCapture(address, capture)
+			);
 		});
+	}
+
+	/**
+	 * Validate the resulting location of a customer address that is updated from the POS,
+	 * only when its data changes, so an existing incomplete address does not block other updates
+	 * @see #validateMandatoryAddress(int, Predicate)
+	 * @param location with the new values, before saving it
+	 * @throws AdempiereException with the missing fields
+	 */
+	public static void validateMandatoryLocation(MLocation location) {
+		if (location == null || !location.is_Changed()) {
+			return;
+		}
+		validateMandatoryAddress(
+			location.getC_Country_ID(),
+			capture -> isFilledCapture(location, capture)
+		);
 	}
 
 }

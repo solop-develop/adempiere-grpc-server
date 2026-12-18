@@ -637,6 +637,8 @@ public class CustomerServiceLogic {
 						Optional.ofNullable(address.getAddress3()).ifPresent(addressValue -> location.setAddress3(addressValue));
 						Optional.ofNullable(address.getAddress4()).ifPresent(addressValue -> location.setAddress4(addressValue));
 						Optional.ofNullable(address.getPostalCode()).ifPresent(postalCode -> location.setPostal(postalCode));
+						//	Validate mandatory address when it is changed
+						CustomerUtil.validateMandatoryLocation(location);
 						//	Save
 						location.saveEx(transactionName);
 						//	Update business partner location
