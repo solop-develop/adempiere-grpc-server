@@ -1,1 +1,15 @@
+pluginManagement {
+    repositories {
+        // Plugin dependencies are resolved from Google's mirror of Maven Central first
+        // (only releases), then from the plugin portal.
+        maven {
+            url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+            mavenContent {
+                releasesOnly()
+            }
+        }
+        gradlePluginPortal()
+    }
+}
+
 rootProject.name = 'adempiere-grpc-server'
