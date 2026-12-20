@@ -27,6 +27,17 @@ def javaMainClass = "org.spin.server.AllInOneServices"
 
 repositories {
 	mavenLocal()
+	// Google's mirror of Maven Central, tried first to spread the load and avoid
+	// Maven Central's 429 Too Many Requests; anything missing falls back to Maven Central.
+	// Only third-party releases are looked up here: SNAPSHOTs and Solop artifacts
+	// (org.solop.*, com.solop.*) skip the mirror and resolve exactly as before.
+	maven {
+		url = 'https://maven-central.storage-download.googleapis.com/maven2/'
+		mavenContent {
+			releasesOnly()
+			excludeGroupByRegex '(org|com)\\.solop(\\..*)?'
+		}
+	}
 	mavenCentral()
 	maven {
 		url = 'https://maven.pkg.github.com/solop-develop/adempiere-solop'
