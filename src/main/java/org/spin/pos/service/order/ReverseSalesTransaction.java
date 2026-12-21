@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import org.adempiere.core.domains.models.I_C_Order;
+import org.adempiere.core.domains.models.I_C_OrderLine;
 import org.adempiere.core.domains.models.I_C_Payment;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MOrder;
@@ -126,12 +127,28 @@ public class ReverseSalesTransaction {
 			.setParameters(openReturnOrder.getC_Order_ID())
 			.match()
 		;
-		if (!isReverse) {
-			throw new AdempiereException(
-				"@ActionNotAllowedHere@ (@M_RMA_ID@: " + openReturnOrder.getDocumentNo() + ")"
-			);
+		if (isReverse) {
+			return openReturnOrder;
 		}
-		return openReturnOrder;
+		//	A return by product left without lines (e.g. its dialog was closed) holds nothing to keep,
+		//	discard it so the reverse is not blocked by an empty draft
+		boolean hasLines = new Query(
+			sourceOrder.getCtx(),
+			I_C_OrderLine.Table_Name,
+			I_C_OrderLine.COLUMNNAME_C_Order_ID + " = ?",
+			transactionName
+		)
+			.setParameters(openReturnOrder.getC_Order_ID())
+			.match()
+		;
+		if (!hasLines && MOrder.DOCSTATUS_Drafted.equals(openReturnOrder.getDocStatus())) {
+			openReturnOrder.deleteEx(true, transactionName);
+			return null;
+		}
+		//	A return by product with lines is a work in progress of the user, it must be completed or deleted first
+		throw new AdempiereException(
+			"@ActionNotAllowedHere@: @M_RMA_ID@ " + RMAUtil.getOrderReference(openReturnOrder)
+		);
 	}
 
 	/**
