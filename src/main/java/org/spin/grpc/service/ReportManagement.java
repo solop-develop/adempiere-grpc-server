@@ -231,7 +231,9 @@ public class ReportManagement extends ReportManagementImplBase {
 			.withWindowNo(0)
 			.withTitle(process.getName())
 			.withoutTransactionClose()
-			.withPrintFormatId(printFormatId);
+			.withPrintFormatId(printFormatId)
+			//	Only when requested: false is the proto default (not sent), keep the summary property of the print format
+			.withReportSummary(isSummary ? Boolean.TRUE : null)
 		;
 		//	Set Report Export Type
 		if(Util.isEmpty(reportType, true)) {
