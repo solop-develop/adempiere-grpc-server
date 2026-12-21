@@ -2549,6 +2549,30 @@ public class PointOfSalesForm extends StoreImplBase {
 	}
 
 	@Override
+	public void createRMALinesFromOrder(CreateRMALinesFromOrderRequest request, StreamObserver<ListRMALinesResponse> responseObserver) {
+		try {
+			ReturnSalesOrder.createRMALinesFromOrder(request.getRmaId());
+			ListRMALinesResponse.Builder rmaLinesList = listRMALines(
+				ListRMALinesRequest.newBuilder()
+					.setRmaId(request.getRmaId())
+					.setPosId(request.getPosId())
+					.build()
+			);
+			responseObserver.onNext(rmaLinesList.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+	@Override
 	public void listRMALines(ListRMALinesRequest request, StreamObserver<ListRMALinesResponse> responseObserver) {
 		try {
 			ListRMALinesResponse.Builder rmaLinesList = listRMALines(request);
