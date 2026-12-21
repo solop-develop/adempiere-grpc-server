@@ -224,7 +224,7 @@ public class ReportManagement extends ReportManagementImplBase {
 
 		//	Without print format, apply the requested report view instead of the report view of the process:
 		//	the report data is filtered by the report view of the attached print format
-		printFormatId = getPrintFormatIdByReportView(process, printFormatId, reportViewId);
+		printFormatId = getPrintFormatIdToGenerateReport(process, printFormatId, reportViewId);
 
 		//	Call process builder
 		ProcessBuilder builder = ProcessBuilder.create(Env.getCtx())
@@ -477,7 +477,7 @@ public class ReportManagement extends ReportManagementImplBase {
 	 * @param reportViewId requested report view, can be 0
 	 * @return print format identifier to use
 	 */
-	private static int getPrintFormatIdByReportView(MProcess process, int printFormatId, int reportViewId) {
+	private static int getPrintFormatIdToGenerateReport(MProcess process, int printFormatId, int reportViewId) {
 		if (printFormatId > 0 || reportViewId <= 0) {
 			return printFormatId;
 		}
@@ -485,11 +485,40 @@ public class ReportManagement extends ReportManagementImplBase {
 			//	Default report view of the process, keep the standard behavior
 			return printFormatId;
 		}
+		return getPrintFormatByReportViewId(reportViewId).getAD_PrintFormat_ID();
+	}
+
+
+	/**
+	 * Get the print format of a report view by its identifier
+	 * @param reportViewId
+	 * @return print format, never null
+	 * @see #getPrintFormatByReportView(MReportView)
+	 */
+	private static MPrintFormat getPrintFormatByReportViewId(int reportViewId) {
+		if (reportViewId <= 0) {
+			throw new AdempiereException("@FillMandatory@ @AD_ReportView_ID@");
+		}
 		MReportView reportView = MReportView.get(Env.getCtx(), reportViewId);
 		if (reportView == null || reportView.getAD_ReportView_ID() <= 0) {
 			throw new AdempiereException("@AD_ReportView_ID@ (" + reportViewId + ") @NotFound@");
 		}
-		//	Print format of the report view, own client first
+		return getPrintFormatByReportView(reportView);
+	}
+
+
+	/**
+	 * Get the print format of a report view: of the session client first, then of system,
+	 * otherwise it is created from the report view (as ReportEngine.get() logic).
+	 * Print formats of other clients are not used.
+	 * @param reportView
+	 * @return print format, never null
+	 */
+	private static MPrintFormat getPrintFormatByReportView(MReportView reportView) {
+		if (reportView == null || reportView.getAD_ReportView_ID() <= 0) {
+			throw new AdempiereException("@AD_ReportView_ID@ @NotFound@");
+		}
+		int reportViewId = reportView.getAD_ReportView_ID();
 		int reportViewPrintFormatId = new Query(
 			Env.getCtx(),
 			I_AD_PrintFormat.Table_Name,
@@ -505,19 +534,19 @@ public class ReportManagement extends ReportManagementImplBase {
 			)
 			.firstId()
 		;
-		if (reportViewPrintFormatId <= 0) {
-			//	As ReportEngine.get() logic: create it from the report view
-			MPrintFormat printFormat = MPrintFormat.createFromReportView(
-				Env.getCtx(),
-				reportViewId,
-				reportView.getName()
-			);
-			if (printFormat == null || printFormat.getAD_PrintFormat_ID() <= 0) {
-				throw new AdempiereException("@AD_PrintFormat_ID@ @NotFound@");
-			}
-			reportViewPrintFormatId = printFormat.getAD_PrintFormat_ID();
+		if (reportViewPrintFormatId > 0) {
+			return MPrintFormat.get(Env.getCtx(), reportViewPrintFormatId, false);
 		}
-		return reportViewPrintFormatId;
+		//	As ReportEngine.get() logic: create it from the report view
+		MPrintFormat printFormat = MPrintFormat.createFromReportView(
+			Env.getCtx(),
+			reportViewId,
+			reportView.getName()
+		);
+		if (printFormat == null || printFormat.getAD_PrintFormat_ID() <= 0) {
+			throw new AdempiereException("@AD_PrintFormat_ID@ @NotFound@");
+		}
+		return printFormat;
 	}
 
 
@@ -768,7 +797,7 @@ public class ReportManagement extends ReportManagementImplBase {
 		//	Get Default
 		if(printFormat == null || printFormat.getAD_PrintFormat_ID() <= 0) {
 			if (reportView != null) {
-				printFormat = MPrintFormat.get(Env.getCtx(), reportView.getAD_ReportView_ID(), table.getAD_Table_ID());
+				printFormat = getPrintFormatByReportView(reportView);
 			}
 		}
 		//	Validate print format
@@ -819,10 +848,11 @@ public class ReportManagement extends ReportManagementImplBase {
 		} else if (printFormat.getAD_ReportView_ID() > 0) {
 			reportView = MReportView.get(Env.getCtx(), printFormat.getAD_ReportView_ID());
 		}
-		//	Set Summary
-		reportEngine.setSummary(
-			request.getIsSummary()
-		);
+		//	Set Summary, only when requested: false is the proto default (not sent),
+		//	keep the summary property of the print format
+		if (request.getIsSummary()) {
+			reportEngine.setSummary(true);
+		}
 		//	Load the data with the requested report view (where clause) and summary
 		reportEngine.setQuery(query);
 
