@@ -224,7 +224,7 @@ public class ReportManagement extends ReportManagementImplBase {
 
 		//	Without print format, apply the requested report view instead of the report view of the process:
 		//	the report data is filtered by the report view of the attached print format
-		printFormatId = getPrintFormatIdByReportView(process, printFormatId, reportViewId);
+		printFormatId = getPrintFormatIdToGenerateReport(process, printFormatId, reportViewId);
 
 		//	Call process builder
 		ProcessBuilder builder = ProcessBuilder.create(Env.getCtx())
@@ -477,7 +477,7 @@ public class ReportManagement extends ReportManagementImplBase {
 	 * @param reportViewId requested report view, can be 0
 	 * @return print format identifier to use
 	 */
-	private static int getPrintFormatIdByReportView(MProcess process, int printFormatId, int reportViewId) {
+	private static int getPrintFormatIdToGenerateReport(MProcess process, int printFormatId, int reportViewId) {
 		if (printFormatId > 0 || reportViewId <= 0) {
 			return printFormatId;
 		}
@@ -485,11 +485,25 @@ public class ReportManagement extends ReportManagementImplBase {
 			//	Default report view of the process, keep the standard behavior
 			return printFormatId;
 		}
+		return getPrintFormatByReportViewId(reportViewId).getAD_PrintFormat_ID();
+	}
+
+
+	/**
+	 * Get the print format of a report view by its identifier
+	 * @param reportViewId
+	 * @return print format, never null
+	 * @see #getPrintFormatByReportView(MReportView)
+	 */
+	private static MPrintFormat getPrintFormatByReportViewId(int reportViewId) {
+		if (reportViewId <= 0) {
+			throw new AdempiereException("@FillMandatory@ @AD_ReportView_ID@");
+		}
 		MReportView reportView = MReportView.get(Env.getCtx(), reportViewId);
 		if (reportView == null || reportView.getAD_ReportView_ID() <= 0) {
 			throw new AdempiereException("@AD_ReportView_ID@ (" + reportViewId + ") @NotFound@");
 		}
-		return getReportViewPrintFormat(reportView).getAD_PrintFormat_ID();
+		return getPrintFormatByReportView(reportView);
 	}
 
 
@@ -500,7 +514,10 @@ public class ReportManagement extends ReportManagementImplBase {
 	 * @param reportView
 	 * @return print format, never null
 	 */
-	private static MPrintFormat getReportViewPrintFormat(MReportView reportView) {
+	private static MPrintFormat getPrintFormatByReportView(MReportView reportView) {
+		if (reportView == null || reportView.getAD_ReportView_ID() <= 0) {
+			throw new AdempiereException("@AD_ReportView_ID@ @NotFound@");
+		}
 		int reportViewId = reportView.getAD_ReportView_ID();
 		int reportViewPrintFormatId = new Query(
 			Env.getCtx(),
@@ -780,7 +797,7 @@ public class ReportManagement extends ReportManagementImplBase {
 		//	Get Default
 		if(printFormat == null || printFormat.getAD_PrintFormat_ID() <= 0) {
 			if (reportView != null) {
-				printFormat = getReportViewPrintFormat(reportView);
+				printFormat = getPrintFormatByReportView(reportView);
 			}
 		}
 		//	Validate print format
