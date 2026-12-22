@@ -792,6 +792,14 @@ public class OrderManagement {
 				payment.saveEx(transactionName);
 				paymentsIds.add(payment.getC_Payment_ID());
 				salesOrder.saveEx(transactionName);
+				//	The credit memo is used here, delete the substitute order left with it
+				if (payment.getTenderType().equals(MPayment.TENDERTYPE_CreditMemo)) {
+					SubstituteOrderManagement.deleteAbandonedSubstituteOrdersOfCreditMemo(
+						salesOrder,
+						payment.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Invoice_Reference_ID),
+						transactionName
+					);
+				}
 			}
 			CashManagement.addPaymentToCash(pos, payment);
 		});
