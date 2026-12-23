@@ -21,6 +21,7 @@ import java.util.Arrays;
 import java.util.List;
 
 import org.adempiere.core.domains.models.I_AD_ChangeLog;
+import org.adempiere.core.domains.models.I_AD_Element;
 import org.adempiere.core.domains.models.I_AD_PInstance;
 import org.adempiere.core.domains.models.I_AD_WF_Process;
 import org.adempiere.core.domains.models.I_CM_Chat;
@@ -334,26 +335,98 @@ public class LogsInfo extends LogsImplBase {
 	}
 
 	/**
+	 * Get the source record (table and record identifiers) of a view without key columns, as `RV_UnPosted`,
+	 * where each row references to a record of other table with the columns `AD_Table_ID` and `Record_ID`.
+	 * The row can not be loaded as a PO, because the PO needs a key column.
+	 * @param table view without key columns
+	 * @param uuid row identifier
+	 * @return table identifier and record identifier, null if the view does not reference to other record
+	 */
+	private int[] getSourceRecord(MTable table, String uuid) {
+		if (table.getColumn(I_AD_ChangeLog.COLUMNNAME_AD_Table_ID) == null
+				|| table.getColumn(I_AD_ChangeLog.COLUMNNAME_Record_ID) == null) {
+			return null;
+		}
+		final String sql = "SELECT " + I_AD_ChangeLog.COLUMNNAME_AD_Table_ID + ", " + I_AD_ChangeLog.COLUMNNAME_Record_ID
+			+ " FROM " + table.getTableName()
+			+ " WHERE " + I_AD_Element.COLUMNNAME_UUID + " = ?"
+		;
+		PreparedStatement pstmt = null;
+		ResultSet rs = null;
+		try {
+			pstmt = DB.prepareStatement(sql, null);
+			DB.setParameters(pstmt, Arrays.asList(uuid));
+			rs = pstmt.executeQuery();
+			if (rs.next()) {
+				return new int[] { rs.getInt(1), rs.getInt(2) };
+			}
+		} catch (Exception e) {
+			throw new AdempiereException(e);
+		} finally {
+			DB.close(rs, pstmt);
+			rs = null;
+			pstmt = null;
+		}
+		return null;
+	}
+
+	/**
 	 * Convert request for record log to builder
 	 * @param request
 	 * @return
 	 */
 	private ListEntityLogsResponse.Builder listEntityLogs(ListEntityLogsRequest request) {
 		// validate and get table
-		final MTable table = RecordUtil.validateAndGetTable(
+		MTable table = RecordUtil.validateAndGetTable(
 			request.getTableName()
 		);
 
 		int recordId = request.getId();
-		if (!RecordUtil.isValidId(recordId, table.getAccessLevel())) {
-			throw new AdempiereException("@FillMandatory@ @Record_ID@");
+		// the uuid is only used when the table has this column
+		String uuid = table.getColumn(I_AD_Element.COLUMNNAME_UUID) == null ? null : request.getUuid();
+
+		if (table.getKeyColumns().length <= 0) {
+			// view without key columns, the logs belong to the source record
+			int[] sourceRecord = Util.isEmpty(uuid, true) ? null : getSourceRecord(table, uuid);
+			if (sourceRecord == null) {
+				throw new AdempiereException("@Record_ID@ / @UUID@ @NotFound@");
+			}
+			table = RecordUtil.validateAndGetTable(
+				MTable.getTableName(Env.getCtx(), sourceRecord[0])
+			);
+			recordId = sourceRecord[1];
+			uuid = null;
 		}
-		PO entity = RecordUtil.getEntity(
-			Env.getCtx(),
-			table.getTableName(),
-			recordId,
-			null
-		);
+
+		// with many key columns, or only with the parent column, the identifier matches with other records
+		final String[] keyColumns = table.getKeyColumns();
+		final boolean isUniqueId = keyColumns.length == 1 && table.getColumn(keyColumns[0]).isKey();
+
+		PO entity = null;
+		if (!Util.isEmpty(uuid, true) && (!isUniqueId || recordId <= 0)) {
+			entity = RecordUtil.getEntity(
+				Env.getCtx(),
+				table.getTableName(),
+				uuid,
+				recordId,
+				null
+			);
+			// the change log only stores records with a single key
+			recordId = entity != null && table.isSingleKey() ? entity.get_ID() : -1;
+		} else {
+			if (!RecordUtil.isValidId(recordId, table.getAccessLevel())) {
+				throw new AdempiereException("@FillMandatory@ @Record_ID@ / @UUID@");
+			}
+			entity = RecordUtil.getEntity(
+				Env.getCtx(),
+				table.getTableName(),
+				recordId,
+				null
+			);
+		}
+		if (entity == null) {
+			throw new AdempiereException("@Record_ID@ / @UUID@ @NotFound@");
+		}
 
 		StringBuffer whereClause = new StringBuffer()
 			.append(I_AD_ChangeLog.COLUMNNAME_AD_Table_ID).append(" = ?")

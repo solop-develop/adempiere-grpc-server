@@ -17,10 +17,12 @@ package org.spin.pos.service.order;
 
 import java.math.BigDecimal;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.adempiere.core.domains.models.I_C_Order;
+import org.adempiere.core.domains.models.I_C_OrderLine;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MDocType;
 import org.compiere.model.MInOut;
@@ -188,6 +190,59 @@ public class ReturnSalesOrder {
 			}
 		});
 		return returnOrderReference.get();
+	}
+
+	/**
+	 * Add to the RMA all the lines of its source order with quantity pending to return, in one transaction:
+	 * a line already in the RMA is raised to the whole pending quantity, a missing one is created with it
+	 * @param rmaId
+	 */
+	public static void createRMALinesFromOrder(int rmaId) {
+		if(rmaId <= 0) {
+			throw new AdempiereException("@M_RMA_ID@ @NotFound@");
+		}
+		Trx.run(transactionName -> {
+			MOrder rma = new MOrder(Env.getCtx(), rmaId, transactionName);
+			//	Validate return document
+			RMAUtil.validateOpenReturnOrder(rma);
+			int sourceOrderId = rma.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Source_Order_ID);
+			if(sourceOrderId <= 0) {
+				throw new AdempiereException("@C_Order_ID@ @NotFound@");
+			}
+			List<MOrderLine> rmaLines = Arrays.asList(rma.getLines(true, null));
+			new Query(Env.getCtx(), I_C_OrderLine.Table_Name, I_C_OrderLine.COLUMNNAME_C_Order_ID + " = ?", transactionName)
+				.setParameters(sourceOrderId)
+				.setClient_ID()
+				.setOrderBy(I_C_OrderLine.COLUMNNAME_Line)
+				.<MOrderLine>list()
+				.forEach(sourceOrderLine -> {
+					BigDecimal returnableQuantity = RMAUtil.getReturnableSourceQuantity(sourceOrderLine, transactionName);
+					Optional<MOrderLine> maybeRmaLine = rmaLines.stream()
+						.filter(rmaLine -> rmaLine.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_Source_OrderLine_ID) == sourceOrderLine.getC_OrderLine_ID())
+						.findFirst()
+					;
+					if(maybeRmaLine.isPresent()) {
+						MOrderLine rmaLine = maybeRmaLine.get();
+						//	Pending quantity without this line, it is the whole quantity this line can return
+						BigDecimal availableQuantity = RMAUtil.getAvailableQuantityForReturn(
+							sourceOrderLine.getC_OrderLine_ID(), rmaLine.getC_OrderLine_ID(), returnableQuantity, returnableQuantity
+						);
+						if(availableQuantity.signum() > 0 && availableQuantity.compareTo(rmaLine.getQtyEntered()) != 0) {
+							rmaLine.set_TrxName(transactionName);
+							OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
+						}
+						return;
+					}
+					BigDecimal availableQuantity = RMAUtil.getAvailableQuantityForReturn(
+						sourceOrderLine.getC_OrderLine_ID(), returnableQuantity, returnableQuantity
+					);
+					if(availableQuantity.signum() > 0) {
+						MOrderLine rmaLine = RMAUtil.copyRMALineFromOrder(rma, sourceOrderLine, transactionName);
+						OrderUtil.updateUomAndQuantity(rmaLine, rmaLine.getC_UOM_ID(), availableQuantity);
+					}
+				})
+			;
+		});
 	}
 
 	/**

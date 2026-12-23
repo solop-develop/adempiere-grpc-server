@@ -18,7 +18,9 @@ package org.spin.pos.util;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -36,8 +38,10 @@ import org.compiere.model.MStorage;
 import org.compiere.model.MTax;
 import org.compiere.model.MUOMConversion;
 import org.compiere.model.MUser;
+import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.util.Env;
+import org.spin.backend.grpc.pos.Customer;
 import org.spin.backend.grpc.pos.Order;
 import org.spin.backend.grpc.pos.OrderLine;
 import org.spin.base.util.ConvertUtil;
@@ -77,11 +81,22 @@ public class OrderConverUtil {
 	 * @return
 	 */
 	public static Order.Builder convertOrder(MOrder order) {
+		return convertOrder(order, new HashMap<Integer, Customer>());
+	}
+
+	/**
+	 * Convert Order from entity
+	 * @param order
+	 * @param customers customers already converted by id, share it to convert many orders:
+	 * most of them are usually of the same customer
+	 * @return
+	 */
+	public static Order.Builder convertOrder(MOrder order, Map<Integer, Customer> customers) {
 		Order.Builder builder = Order.newBuilder();
 		if(order == null) {
 			return builder;
 		}
-		MPOS pos = new MPOS(Env.getCtx(), order.getC_POS_ID(), order.get_TrxName());
+		MPOS pos = MPOS.get(Env.getCtx(), order.getC_POS_ID());
 		final int defaultDiscountChargeId = pos.get_ValueAsInt("DefaultDiscountCharge_ID");
 		// final int defaultGiftCardChargeId = pos.get_ValueAsInt(ColumnsAdded.COLUMNNAME_ECA14_DefaultGiftCardCharge_ID);
 
@@ -159,7 +174,9 @@ public class OrderConverUtil {
 		BigDecimal totalDiscountAmount = discountAmount.add(lineDiscountAmount);
 
 		//	
-		Optional<BigDecimal> paidAmount = MPayment.getOfOrder(order)
+		final List<MPayment> payments = MPayment.getOfOrder(order);
+		final List<PO> paymentReferences = OrderUtil.getPaymentReferencesList(order);
+		Optional<BigDecimal> paidAmount = payments
 			.stream()
 			.map(payment -> {
 				BigDecimal paymentAmount = payment.getPayAmt();
@@ -199,9 +216,9 @@ public class OrderConverUtil {
 			paymentAmount = paidAmount.get();
 		}
 
-		BigDecimal creditAmt = OrderUtil.getCreditAmount(order);
-		BigDecimal chargeAmt = OrderUtil.getChargeAmount(order);
-		BigDecimal totalPaymentAmount = OrderUtil.getTotalPaymentAmount(order);
+		BigDecimal creditAmt = OrderUtil.getCreditAmount(order, payments, paymentReferences);
+		BigDecimal chargeAmt = OrderUtil.getChargeAmount(order, payments, paymentReferences);
+		BigDecimal totalPaymentAmount = OrderUtil.getTotalPaymentAmount(order, payments, paymentReferences);
 		final boolean isReturnOrder = order.isReturnOrder();
 		if (isReturnOrder) {
 			totalPaymentAmount = totalPaymentAmount.negate();
@@ -211,8 +228,10 @@ public class OrderConverUtil {
 		BigDecimal refundAmount = (grandTotal.subtract(totalPaymentAmount).compareTo(Env.ZERO) > 0 ? Env.ZERO : grandTotal.subtract(totalPaymentAmount).negate());
 		BigDecimal displayCurrencyRate = ConvertUtil.getDisplayConversionRateFromOrder(order);
 
-		if (order.getC_Invoice_ID() > 0) {
-			MInvoice invoice = new MInvoice(order.getCtx(), order.getC_Invoice_ID(), order.get_TrxName());
+		//	It runs a query on each call
+		final int invoiceId = order.getC_Invoice_ID();
+		if (invoiceId > 0) {
+			MInvoice invoice = new MInvoice(order.getCtx(), invoiceId, order.get_TrxName());
 			builder.setInvoiceNo(
 				TextManager.getValidString(
 					invoice.getDocumentNo()
@@ -221,9 +240,7 @@ public class OrderConverUtil {
 		}
 
 		// Exists Online Payment Approved
-		boolean isOnlinePaymentApproved = PaymentManagement.isOrderWithOnlinePaymentApproved(
-			order.getC_Order_ID()
-		);
+		boolean isOnlinePaymentApproved = PaymentManagement.isOrderWithOnlinePaymentApproved(order);
 
 		//	Convert
 		return builder
@@ -377,8 +394,11 @@ public class OrderConverUtil {
 				)
 			)
 			.setCustomer(
-				CustomerConvertUtil.convertCustomer(
-					order.getC_BPartner()
+				customers.computeIfAbsent(
+					order.getC_BPartner_ID(),
+					customerId -> CustomerConvertUtil.convertCustomer(
+						order.getC_BPartner()
+					).build()
 				)
 			)
 			.setCampaign(
@@ -454,7 +474,7 @@ public class OrderConverUtil {
 		}
 		MTax tax = MTax.get(Env.getCtx(), orderLine.getC_Tax_ID());
 		MOrder order = orderLine.getParent();
-		MPOS pos = new MPOS(Env.getCtx(), order.getC_POS_ID(), order.get_TrxName());
+		MPOS pos = MPOS.get(Env.getCtx(), order.getC_POS_ID());
 		MPriceList priceList = MPriceList.get(Env.getCtx(), order.getM_PriceList_ID(), order.get_TrxName());
 		BigDecimal quantityEntered = orderLine.getQtyEntered();
 		BigDecimal quantityOrdered = orderLine.getQtyOrdered();

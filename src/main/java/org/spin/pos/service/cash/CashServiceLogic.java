@@ -78,6 +78,7 @@ import org.spin.base.util.DocumentUtil;
 import org.spin.grpc.service.ReportManagement;
 import org.spin.grpc.service.core_functionality.CoreFunctionalityConvert;
 import org.spin.pos.process.inf_POS_Sales_Detail_And_CollectionAbstract;
+import org.spin.pos.service.order.SubstituteOrderManagement;
 import org.spin.pos.service.payment.PaymentConvertUtil;
 import org.spin.pos.service.pos.POS;
 import org.spin.pos.util.CurrencyCashKey;
@@ -196,6 +197,8 @@ public class CashServiceLogic {
 					throw new AdempiereException(bankStatement.getProcessMsg());
 				}
 				bankStatement.saveEx(transactionName);
+				//	Substitute orders left by the cashier (browser reloaded), the credit memo stays open
+				SubstituteOrderManagement.deleteAbandonedSubstituteOrdersOfPOS(pos, transactionName);
 
 				//
 				bankStatementReference.set(bankStatement);

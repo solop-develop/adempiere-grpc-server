@@ -172,6 +172,8 @@ public class AllInOneServices {
 		// Validate JWT on all requests
 		AuthorizationServerInterceptor interceptor = getInterceptor();
 		serverBuilder.intercept(interceptor);
+		//	Must be added after the authorization: the last one runs first, without database access
+		serverBuilder.intercept(new ConcurrencyLimitInterceptor());
 
 		//	Bank Statement Match
 		serverBuilder.addService(new BankStatementMatchService());

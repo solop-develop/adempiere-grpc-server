@@ -24,6 +24,7 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -136,6 +137,7 @@ import org.spin.service.grpc.util.value.ValueManager;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
 
+import io.grpc.Context;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 
@@ -193,6 +195,10 @@ public class PointOfSalesForm extends StoreImplBase {
 	public void listOrders(ListOrdersRequest request, StreamObserver<ListOrdersResponse> responseObserver) {
 		try {
 			ListOrdersResponse.Builder ordersList = listOrders(request);
+			if (Context.current().isCancelled()) {
+				//	Nobody is waiting for the response
+				return;
+			}
 			responseObserver.onNext(ordersList.build());
 			responseObserver.onCompleted();
 		} catch (Exception e) {
@@ -2549,6 +2555,30 @@ public class PointOfSalesForm extends StoreImplBase {
 	}
 
 	@Override
+	public void createRMALinesFromOrder(CreateRMALinesFromOrderRequest request, StreamObserver<ListRMALinesResponse> responseObserver) {
+		try {
+			ReturnSalesOrder.createRMALinesFromOrder(request.getRmaId());
+			ListRMALinesResponse.Builder rmaLinesList = listRMALines(
+				ListRMALinesRequest.newBuilder()
+					.setRmaId(request.getRmaId())
+					.setPosId(request.getPosId())
+					.build()
+			);
+			responseObserver.onNext(rmaLinesList.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.warning(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+	@Override
 	public void listRMALines(ListRMALinesRequest request, StreamObserver<ListRMALinesResponse> responseObserver) {
 		try {
 			ListRMALinesResponse.Builder rmaLinesList = listRMALines(request);
@@ -3739,7 +3769,33 @@ public class PointOfSalesForm extends StoreImplBase {
 		);
 	}
 
+	/**
+	 * Get the terminals that have a flag enabled
+	 * @param flagColumnName Yes/No column of C_POS
+	 * @return
+	 */
+	private List<Integer> getPosIdsByFlag(String flagColumnName) {
+		return new Query(
+			Env.getCtx(),
+			I_C_POS.Table_Name,
+			flagColumnName + " = 'Y'",
+			null
+		)
+			.getIDsAsList()
+		;
+	}
 
+	/**
+	 * Get the where clause to filter the orders by terminal, without terminals there are no orders
+	 * @param posIds
+	 * @return
+	 */
+	private String getPosIdsWhereClause(List<Integer> posIds) {
+		if(posIds.isEmpty()) {
+			return "1 = 2";
+		}
+		return "C_Order.C_POS_ID IN(" + String.join(", ", Collections.nCopies(posIds.size(), "?")) + ")";
+	}
 
 	/**
 	 * List Orders from POS UUID
@@ -3785,27 +3841,36 @@ public class PointOfSalesForm extends StoreImplBase {
 					parameters.add(salesRepresentativeId);
 					parameters.add(posId);
 				} else {
+					//	The terminals are read first and used as a list of IDs: a correlated EXISTS
+					//	makes the database join the orders by terminal and read most of them
 					if(request.getIsOnlyAisleSeller()) {
 						String whereIsAisleSeller = "";
+						List<Integer> aisleSellerPosIds = new ArrayList<Integer>();
 						if (pos.get_ColumnIndex("IsAisleSeller") >= 0) {
-							whereIsAisleSeller = "AND EXISTS(SELECT 1 FROM C_POS p WHERE p.C_POS_ID = C_Order.C_POS_ID AND p.IsAisleSeller = 'Y')";
+							aisleSellerPosIds = getPosIdsByFlag("IsAisleSeller");
+							whereIsAisleSeller = " AND " + getPosIdsWhereClause(aisleSellerPosIds);
 						}
 						whereClause
 							.append(" AND DocStatus NOT IN('VO', 'CL') ")
 							.append("AND (")
-							.append("(C_Order.SalesRep_ID = ? OR COALESCE(C_Order.AssignedSalesRep_ID, ?) = ?)")
+							.append("(C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?)")
 							.append(whereIsAisleSeller)
 							.append(")")
 							.append(whereClauseWithoutProposal)
 						;
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
-						parameters.add(salesRepresentativeId);
+						parameters.addAll(aisleSellerPosIds);
 					} else {
-						whereClause.append(" AND ((C_Order.SalesRep_ID = ? OR COALESCE(C_Order.AssignedSalesRep_ID, ?) = ?) AND EXISTS(SELECT 1 FROM C_POS p WHERE p.C_POS_ID = C_Order.C_POS_ID AND p.IsSharedPOS = 'Y'))");
+						List<Integer> sharedPosIds = getPosIdsByFlag("IsSharedPOS");
+						whereClause
+							.append(" AND (C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?)")
+							.append(" AND ")
+							.append(getPosIdsWhereClause(sharedPosIds))
+						;
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
-						parameters.add(salesRepresentativeId);
+						parameters.addAll(sharedPosIds);
 					}
 				}
 			}
@@ -3928,7 +3993,9 @@ public class PointOfSalesForm extends StoreImplBase {
 				.setOnlyActiveRecords(true)
 				.setOrderBy(
 					I_C_Order.COLUMNNAME_DateOrdered + " DESC, "
-					+ I_C_Order.COLUMNNAME_Updated + " DESC"
+					+ I_C_Order.COLUMNNAME_Updated + " DESC, "
+					//	Many orders are updated at the same time, without it a page can repeat or skip orders
+					+ I_C_Order.COLUMNNAME_C_Order_ID + " DESC"
 				);
 
 		int count = query.count();
@@ -3948,12 +4015,22 @@ public class PointOfSalesForm extends StoreImplBase {
 			)
 		;
 
-		query.setLimit(limit, offset)
-			.getIDsAsList()
-			.forEach(orderId -> {
-				Order.Builder orderBuilder = OrderConverUtil.convertOder(orderId);
-				builder.addOrders(orderBuilder);
-			});
+		//	The client can give up while waiting (timeout, closed page or a newer search)
+		if (Context.current().isCancelled()) {
+			return builder;
+		}
+		List<MOrder> orders = query.setLimit(limit, offset)
+			.<MOrder>list()
+		;
+		Map<Integer, Customer> customers = new HashMap<Integer, Customer>();
+		for (MOrder order : orders) {
+			if (Context.current().isCancelled()) {
+				break;
+			}
+			builder.addOrders(
+				OrderConverUtil.convertOrder(order, customers)
+			);
+		}
 
 		return builder;
 	}
