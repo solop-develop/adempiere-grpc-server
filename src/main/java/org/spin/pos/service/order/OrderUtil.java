@@ -104,6 +104,11 @@ public class OrderUtil {
 		return new Query(order.getCtx(), "C_POSPaymentReference", "C_Order_ID = ?", order.get_TrxName()).setParameters(order.getC_Order_ID()).list();
 	}
 	
+	/**
+	 * Get payment references of the order that are not applied yet
+	 * @param order
+	 * @return
+	 */
 	public static List<PO> getPaymentReferencesList(MOrder order) {
 		return getPaymentReferences(order)
 			.stream()
@@ -115,7 +120,19 @@ public class OrderUtil {
 	}
 
 	public static Optional<BigDecimal> getPaymentChargeOrCredit(MOrder order, boolean isCredit) {
-		Stream<BigDecimal> paymentReferencesStream = getPaymentReferencesList(order)
+		return getPaymentChargeOrCredit(order, MPayment.getOfOrder(order), getPaymentReferencesList(order), isCredit);
+	}
+
+	/**
+	 * Get charge or credit from the payments already loaded
+	 * @param order
+	 * @param payments all payments of the order
+	 * @param paymentReferences result of `getPaymentReferencesList`
+	 * @param isCredit
+	 * @return
+	 */
+	public static Optional<BigDecimal> getPaymentChargeOrCredit(MOrder order, List<MPayment> payments, List<PO> paymentReferences, boolean isCredit) {
+		Stream<BigDecimal> paymentReferencesStream = paymentReferences
 			.stream()
 			.filter(paymentReference -> {
 				return paymentReference.get_ValueAsBoolean("IsReceipt") == isCredit;
@@ -126,7 +143,7 @@ public class OrderUtil {
 			})
 		;
 
-		Stream<BigDecimal> paymentStream = MPayment.getOfOrder(order)
+		Stream<BigDecimal> paymentStream = payments
 			.stream()
 			.filter(payment -> {
 				return payment.isReceipt() == isCredit;
@@ -290,6 +307,10 @@ public class OrderUtil {
 				|| amount == null
 				|| amount.compareTo(Env.ZERO) == 0) {
 			return amount;
+		}
+		//	Without target currency there is no rate to find (the POS does not have a display currency)
+		if(toCurrencyId <= 0) {
+			return Env.ZERO;
 		}
 		BigDecimal convertedAmount = MConversionRate.convert(
 			order.getCtx(),
@@ -545,11 +566,25 @@ public class OrderUtil {
 		if (order == null) {
 			return BigDecimal.ZERO;
 		}
+		return getCreditAmount(order, MPayment.getOfOrder(order), getPaymentReferencesList(order));
+	}
+
+	/**
+	 * Get credit amount from the payments already loaded
+	 * @param order
+	 * @param payments all payments of the order
+	 * @param paymentReferences result of `getPaymentReferencesList`
+	 * @return
+	 */
+	public static BigDecimal getCreditAmount(MOrder order, List<MPayment> payments, List<PO> paymentReferences) {
+		if (order == null) {
+			return BigDecimal.ZERO;
+		}
 		MPriceList priceList = MPriceList.get(Env.getCtx(), order.getM_PriceList_ID(), order.get_TrxName());
 		int standardPrecision = priceList.getStandardPrecision();
 
 		BigDecimal creditAmt = BigDecimal.ZERO.setScale(standardPrecision, RoundingMode.HALF_UP);
-		Optional<BigDecimal> maybeCreditAmt = getPaymentChargeOrCredit(order, true);
+		Optional<BigDecimal> maybeCreditAmt = getPaymentChargeOrCredit(order, payments, paymentReferences, true);
 		if (maybeCreditAmt.isPresent()) {
 			creditAmt = maybeCreditAmt.get()
 				.setScale(standardPrecision, RoundingMode.HALF_UP);
@@ -561,11 +596,25 @@ public class OrderUtil {
 		if (order == null) {
 			return BigDecimal.ZERO;
 		}
+		return getChargeAmount(order, MPayment.getOfOrder(order), getPaymentReferencesList(order));
+	}
+
+	/**
+	 * Get charge amount from the payments already loaded
+	 * @param order
+	 * @param payments all payments of the order
+	 * @param paymentReferences result of `getPaymentReferencesList`
+	 * @return
+	 */
+	public static BigDecimal getChargeAmount(MOrder order, List<MPayment> payments, List<PO> paymentReferences) {
+		if (order == null) {
+			return BigDecimal.ZERO;
+		}
 		MPriceList priceList = MPriceList.get(Env.getCtx(), order.getM_PriceList_ID(), order.get_TrxName());
 		int standardPrecision = priceList.getStandardPrecision();
 
 		BigDecimal chargeAmt = BigDecimal.ZERO.setScale(standardPrecision, RoundingMode.HALF_UP);
-		Optional<BigDecimal> maybeChargeAmt = getPaymentChargeOrCredit(order, false);
+		Optional<BigDecimal> maybeChargeAmt = getPaymentChargeOrCredit(order, payments, paymentReferences, false);
 		if (maybeChargeAmt.isPresent()) {
 			chargeAmt = maybeChargeAmt.get()
 				.setScale(standardPrecision, RoundingMode.HALF_UP);
@@ -637,7 +686,21 @@ public class OrderUtil {
 		if (order == null) {
 			return BigDecimal.ZERO;
 		}
-		Optional<BigDecimal> paidAmount = MPayment.getOfOrder(order).stream().map(payment -> {
+		return getTotalPaymentAmount(order, MPayment.getOfOrder(order), getPaymentReferencesList(order));
+	}
+
+	/**
+	 * Get Payment Amount from the payments already loaded
+	 * @param order
+	 * @param payments all payments of the order
+	 * @param paymentReferencesList result of `getPaymentReferencesList`
+	 * @return
+	 */
+	public static BigDecimal getTotalPaymentAmount(MOrder order, List<MPayment> payments, List<PO> paymentReferencesList) {
+		if (order == null) {
+			return BigDecimal.ZERO;
+		}
+		Optional<BigDecimal> paidAmount = payments.stream().map(payment -> {
 			BigDecimal paymentAmount = payment.getPayAmt();
 			if(paymentAmount.compareTo(Env.ZERO) == 0
 					&& payment.getTenderType().equals(MPayment.TENDERTYPE_CreditMemo)) {
@@ -652,7 +715,6 @@ public class OrderUtil {
 			return getConvertedAmount(order, payment, paymentAmount);
 		}).reduce(BigDecimal::add);
 
-		List<PO> paymentReferencesList = getPaymentReferencesList(order);
 		Optional<BigDecimal> paymentReferenceAmount = paymentReferencesList.stream()
 			.map(paymentReference -> {
 				BigDecimal amount = NumberManager.getBigDecimalFromObject(
