@@ -40,6 +40,15 @@ public class PaymentManagement {
 			return false;
 		}
 		MOrder salesOrder = new MOrder(Env.getCtx(), salesOrderId, null);
+		return isOrderWithOnlinePaymentApproved(salesOrder);
+	}
+
+	/**
+	 * Validate if the order has an online payment approved, without loading the order again
+	 * @param salesOrder
+	 * @return
+	 */
+	public static boolean isOrderWithOnlinePaymentApproved(MOrder salesOrder) {
 		if (salesOrder == null || salesOrder.getC_Order_ID() <= 0) {
 			return false;
 		}
@@ -51,7 +60,7 @@ public class PaymentManagement {
 			+ "AND C_Order_ID = ? "
 			+ "LIMIT 1"
 		;
-		boolean isOnlinePaymentApproved = 1 == DB.getSQLValue(null, sql, salesOrderId);
+		boolean isOnlinePaymentApproved = 1 == DB.getSQLValue(null, sql, salesOrder.getC_Order_ID());
 		return isOnlinePaymentApproved;
 	}
 
