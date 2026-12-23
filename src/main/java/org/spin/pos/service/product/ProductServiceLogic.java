@@ -228,7 +228,8 @@ public class ProductServiceLogic {
 			priceList.getM_PriceList_ID(),
 			validFrom
 		);
-		if(isSearching && query.count() <= 0) {
+		int count = query.count();
+		if(isSearching && count <= 0) {
 			query = getProductsQuery(
 				searchValue,
 				false,
@@ -236,10 +237,10 @@ public class ProductServiceLogic {
 				priceList.getM_PriceList_ID(),
 				validFrom
 			);
+			count = query.count();
 		}
 
 		//	Set Pagination
-		int count = query.count();
 		String nexPageToken = null;
 		int pageNumber = LimitUtil.getPageNumber(SessionManager.getSessionUuid(), request.getPageToken());
 		int limit = LimitUtil.getPageSize(request.getPageSize());
@@ -324,12 +325,11 @@ public class ProductServiceLogic {
 				parameters.add(searchValue);
 			}
 
-			// Find on Product Purchase
+			// Find on Product Purchase, not correlated to read the table once instead of once per product
 			whereClause.append(
-					"OR EXISTS("
-						+ "SELECT 1 FROM M_Product_PO AS po "
+					"OR M_Product.M_Product_ID IN("
+						+ "SELECT po.M_Product_ID FROM M_Product_PO po "
 						+ "WHERE po.IsActive = 'Y' "
-						+ "AND po.M_Product_ID = M_Product.M_Product_ID "
 						+ "AND ("
 							+ "UPPER(TRIM(po.UPC)) " + codeOperator + " UPPER(?) "
 							// + "OR UPPER(po.VendorProductNo) LIKE UPPER(?) "
@@ -343,10 +343,9 @@ public class ProductServiceLogic {
 			MTable productTable = MTable.get(Env.getCtx(), "M_Product_Info");
 			if (productTable != null && productTable.get_ID() > 0) {
 				whereClause.append(
-					"OR EXISTS("
-						+ "SELECT 1 FROM M_Product_Info AS pi "
+					"OR M_Product.M_Product_ID IN("
+						+ "SELECT pi.M_Product_ID FROM M_Product_Info pi "
 						+ "WHERE pi.IsActive = 'Y' "
-						+ "AND pi.M_Product_ID = M_Product.M_Product_ID "
 						+ "AND ("
 							+ "UPPER(TRIM(pi.UPC)) " + codeOperator + " UPPER(?) "
 							// + "OR UPPER(pi.VendorProductNo) LIKE UPPER(?) "
@@ -365,8 +364,8 @@ public class ProductServiceLogic {
 		//	Add Price List
 		whereClause.append(
 			"AND EXISTS("
-				+ "SELECT 1 FROM M_PriceList_Version AS plv "
-				+ "INNER JOIN M_ProductPrice AS pp "
+				+ "SELECT 1 FROM M_PriceList_Version plv "
+				+ "INNER JOIN M_ProductPrice pp "
 				+ "ON(pp.M_PriceList_Version_ID = plv.M_PriceList_Version_ID) "
 				+ "WHERE plv.M_PriceList_ID = ? "
 				+ "AND plv.ValidFrom <= ? "
