@@ -24,6 +24,7 @@ import java.sql.ResultSet;
 import java.sql.Timestamp;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -3768,7 +3769,33 @@ public class PointOfSalesForm extends StoreImplBase {
 		);
 	}
 
+	/**
+	 * Get the terminals that have a flag enabled
+	 * @param flagColumnName Yes/No column of C_POS
+	 * @return
+	 */
+	private List<Integer> getPosIdsByFlag(String flagColumnName) {
+		return new Query(
+			Env.getCtx(),
+			I_C_POS.Table_Name,
+			flagColumnName + " = 'Y'",
+			null
+		)
+			.getIDsAsList()
+		;
+	}
 
+	/**
+	 * Get the where clause to filter the orders by terminal, without terminals there are no orders
+	 * @param posIds
+	 * @return
+	 */
+	private String getPosIdsWhereClause(List<Integer> posIds) {
+		if(posIds.isEmpty()) {
+			return "1 = 2";
+		}
+		return "C_Order.C_POS_ID IN(" + String.join(", ", Collections.nCopies(posIds.size(), "?")) + ")";
+	}
 
 	/**
 	 * List Orders from POS UUID
@@ -3814,12 +3841,14 @@ public class PointOfSalesForm extends StoreImplBase {
 					parameters.add(salesRepresentativeId);
 					parameters.add(posId);
 				} else {
-					//	The terminals are read once as an array: a correlated EXISTS makes the
-					//	database join the orders by terminal and read most of them
+					//	The terminals are read first and used as a list of IDs: a correlated EXISTS
+					//	makes the database join the orders by terminal and read most of them
 					if(request.getIsOnlyAisleSeller()) {
 						String whereIsAisleSeller = "";
+						List<Integer> aisleSellerPosIds = new ArrayList<Integer>();
 						if (pos.get_ColumnIndex("IsAisleSeller") >= 0) {
-							whereIsAisleSeller = "AND C_Order.C_POS_ID = ANY(ARRAY(SELECT p.C_POS_ID FROM C_POS p WHERE p.IsAisleSeller = 'Y'))";
+							aisleSellerPosIds = getPosIdsByFlag("IsAisleSeller");
+							whereIsAisleSeller = " AND " + getPosIdsWhereClause(aisleSellerPosIds);
 						}
 						whereClause
 							.append(" AND DocStatus NOT IN('VO', 'CL') ")
@@ -3831,10 +3860,17 @@ public class PointOfSalesForm extends StoreImplBase {
 						;
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
+						parameters.addAll(aisleSellerPosIds);
 					} else {
-						whereClause.append(" AND ((C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?) AND C_Order.C_POS_ID = ANY(ARRAY(SELECT p.C_POS_ID FROM C_POS p WHERE p.IsSharedPOS = 'Y')))");
+						List<Integer> sharedPosIds = getPosIdsByFlag("IsSharedPOS");
+						whereClause
+							.append(" AND (C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?)")
+							.append(" AND ")
+							.append(getPosIdsWhereClause(sharedPosIds))
+						;
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
+						parameters.addAll(sharedPosIds);
 					}
 				}
 			}

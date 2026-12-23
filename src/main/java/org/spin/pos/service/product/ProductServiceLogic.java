@@ -328,7 +328,7 @@ public class ProductServiceLogic {
 			// Find on Product Purchase, not correlated to read the table once instead of once per product
 			whereClause.append(
 					"OR M_Product.M_Product_ID IN("
-						+ "SELECT po.M_Product_ID FROM M_Product_PO AS po "
+						+ "SELECT po.M_Product_ID FROM M_Product_PO po "
 						+ "WHERE po.IsActive = 'Y' "
 						+ "AND ("
 							+ "UPPER(TRIM(po.UPC)) " + codeOperator + " UPPER(?) "
@@ -344,7 +344,7 @@ public class ProductServiceLogic {
 			if (productTable != null && productTable.get_ID() > 0) {
 				whereClause.append(
 					"OR M_Product.M_Product_ID IN("
-						+ "SELECT pi.M_Product_ID FROM M_Product_Info AS pi "
+						+ "SELECT pi.M_Product_ID FROM M_Product_Info pi "
 						+ "WHERE pi.IsActive = 'Y' "
 						+ "AND ("
 							+ "UPPER(TRIM(pi.UPC)) " + codeOperator + " UPPER(?) "
@@ -364,8 +364,8 @@ public class ProductServiceLogic {
 		//	Add Price List
 		whereClause.append(
 			"AND EXISTS("
-				+ "SELECT 1 FROM M_PriceList_Version AS plv "
-				+ "INNER JOIN M_ProductPrice AS pp "
+				+ "SELECT 1 FROM M_PriceList_Version plv "
+				+ "INNER JOIN M_ProductPrice pp "
 				+ "ON(pp.M_PriceList_Version_ID = plv.M_PriceList_Version_ID) "
 				+ "WHERE plv.M_PriceList_ID = ? "
 				+ "AND plv.ValidFrom <= ? "
