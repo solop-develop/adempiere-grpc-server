@@ -3814,25 +3814,25 @@ public class PointOfSalesForm extends StoreImplBase {
 					parameters.add(salesRepresentativeId);
 					parameters.add(posId);
 				} else {
+					//	The terminals are read once as an array: a correlated EXISTS makes the
+					//	database join the orders by terminal and read most of them
 					if(request.getIsOnlyAisleSeller()) {
 						String whereIsAisleSeller = "";
 						if (pos.get_ColumnIndex("IsAisleSeller") >= 0) {
-							whereIsAisleSeller = "AND EXISTS(SELECT 1 FROM C_POS p WHERE p.C_POS_ID = C_Order.C_POS_ID AND p.IsAisleSeller = 'Y')";
+							whereIsAisleSeller = "AND C_Order.C_POS_ID = ANY(ARRAY(SELECT p.C_POS_ID FROM C_POS p WHERE p.IsAisleSeller = 'Y'))";
 						}
 						whereClause
 							.append(" AND DocStatus NOT IN('VO', 'CL') ")
 							.append("AND (")
-							.append("(C_Order.SalesRep_ID = ? OR COALESCE(C_Order.AssignedSalesRep_ID, ?) = ?)")
+							.append("(C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?)")
 							.append(whereIsAisleSeller)
 							.append(")")
 							.append(whereClauseWithoutProposal)
 						;
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
-						parameters.add(salesRepresentativeId);
 					} else {
-						whereClause.append(" AND ((C_Order.SalesRep_ID = ? OR COALESCE(C_Order.AssignedSalesRep_ID, ?) = ?) AND EXISTS(SELECT 1 FROM C_POS p WHERE p.C_POS_ID = C_Order.C_POS_ID AND p.IsSharedPOS = 'Y'))");
-						parameters.add(salesRepresentativeId);
+						whereClause.append(" AND ((C_Order.SalesRep_ID = ? OR C_Order.AssignedSalesRep_ID IS NULL OR C_Order.AssignedSalesRep_ID = ?) AND C_Order.C_POS_ID = ANY(ARRAY(SELECT p.C_POS_ID FROM C_POS p WHERE p.IsSharedPOS = 'Y')))");
 						parameters.add(salesRepresentativeId);
 						parameters.add(salesRepresentativeId);
 					}
