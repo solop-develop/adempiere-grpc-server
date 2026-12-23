@@ -136,6 +136,7 @@ import org.spin.service.grpc.util.value.ValueManager;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Empty;
 
+import io.grpc.Context;
 import io.grpc.Status;
 import io.grpc.stub.StreamObserver;
 
@@ -193,6 +194,10 @@ public class PointOfSalesForm extends StoreImplBase {
 	public void listOrders(ListOrdersRequest request, StreamObserver<ListOrdersResponse> responseObserver) {
 		try {
 			ListOrdersResponse.Builder ordersList = listOrders(request);
+			if (Context.current().isCancelled()) {
+				//	Nobody is waiting for the response
+				return;
+			}
 			responseObserver.onNext(ordersList.build());
 			responseObserver.onCompleted();
 		} catch (Exception e) {
@@ -3952,7 +3957,9 @@ public class PointOfSalesForm extends StoreImplBase {
 				.setOnlyActiveRecords(true)
 				.setOrderBy(
 					I_C_Order.COLUMNNAME_DateOrdered + " DESC, "
-					+ I_C_Order.COLUMNNAME_Updated + " DESC"
+					+ I_C_Order.COLUMNNAME_Updated + " DESC, "
+					//	Many orders are updated at the same time, without it a page can repeat or skip orders
+					+ I_C_Order.COLUMNNAME_C_Order_ID + " DESC"
 				);
 
 		int count = query.count();
@@ -3972,12 +3979,22 @@ public class PointOfSalesForm extends StoreImplBase {
 			)
 		;
 
-		query.setLimit(limit, offset)
-			.getIDsAsList()
-			.forEach(orderId -> {
-				Order.Builder orderBuilder = OrderConverUtil.convertOder(orderId);
-				builder.addOrders(orderBuilder);
-			});
+		//	The client can give up while waiting (timeout, closed page or a newer search)
+		if (Context.current().isCancelled()) {
+			return builder;
+		}
+		List<MOrder> orders = query.setLimit(limit, offset)
+			.<MOrder>list()
+		;
+		Map<Integer, Customer> customers = new HashMap<Integer, Customer>();
+		for (MOrder order : orders) {
+			if (Context.current().isCancelled()) {
+				break;
+			}
+			builder.addOrders(
+				OrderConverUtil.convertOrder(order, customers)
+			);
+		}
 
 		return builder;
 	}
