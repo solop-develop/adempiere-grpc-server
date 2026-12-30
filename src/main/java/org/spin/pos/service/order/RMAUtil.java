@@ -92,7 +92,7 @@ public class RMAUtil {
 	 * @param order
 	 * @return
 	 */
-	private static String getOrderReference(MOrder order) {
+	public static String getOrderReference(MOrder order) {
 		MDocType documentType = MDocType.get(order.getCtx(), order.getC_DocTypeTarget_ID());
 		String documentTypeName = documentType == null ? "" : documentType.getName();
 		String documentStatusName = MRefList.getListName(order.getCtx(), MOrder.DOCSTATUS_AD_Reference_ID, order.getDocStatus());

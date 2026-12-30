@@ -691,6 +691,13 @@ service Store {
 			body: "*"
 		};
 	}
+	//	Add to the return all the lines of its source order with quantity pending to return
+	rpc CreateRMALinesFromOrder(CreateRMALinesFromOrderRequest) returns (ListRMALinesResponse) {
+		option (google.api.http) = {
+			post: "/point-of-sales/returns/{rma_id}/lines/from-order",
+			body: "*"
+		};
+	}
 	rpc ListRMALines(ListRMALinesRequest) returns (ListRMALinesResponse) {
 		option (google.api.http) = {
 			get: "/point-of-sales/returns/{rma_id}/lines"
@@ -2984,6 +2991,10 @@ message CreateRMALineRequest {
 	string description = 3;
 	string quantity = 4;
 	int32 pos_id = 5;
+}
+message CreateRMALinesFromOrderRequest {
+	int32 rma_id = 1;
+	int32 pos_id = 2;
 }
 message ListRMALinesRequest {
 	string filters = 1;

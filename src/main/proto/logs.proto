@@ -55,7 +55,13 @@ service Logs {
 	}
 	//	Request Record Log List
 	rpc ListEntityLogs(ListEntityLogsRequest) returns (ListEntityLogsResponse) {
-		option (google.api.http) = { get: "/logs/entities/{table_name}/{id}" };
+		option (google.api.http) = {
+			get: "/logs/entities/{table_name}/{id}"
+			// records without identifier, as the views without key columns
+			additional_bindings: {
+				get: "/logs/entities/{table_name}/uuid/{uuid}"
+			}
+		};
 	}
 	//	Request Record Chat List
 	rpc ListEntityChats(ListEntityChatsRequest) returns (ListEntityChatsResponse) {
@@ -117,6 +123,8 @@ message ListEntityLogsRequest {
 	string search_value = 7;
 	string table_name = 8;
 	int32 id = 9;
+	// Finds the record when the id is empty or it is not unique, as the composite keys or the views
+	string uuid = 10;
 }
 
 // Record Log

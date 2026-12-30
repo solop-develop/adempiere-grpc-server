@@ -23,6 +23,10 @@ ENV \
 	MAXIMUM_LIFETIME="6000" \
 	KEEPALIVE_TIME="360000" \
 	CONNECTION_TEST_QUERY="\"SELECT 1\"" \
+	# Concurrency Limit (0 = without limit)
+	CONCURRENCY_LIMIT_BY_SESSION="4" \
+	CONCURRENCY_LIMIT_GLOBAL="30" \
+	CONCURRENCY_LIMITED_METHODS="data.Store/ListOrders,data.Store/ListProductPrice" \
 	# System
 	JAVA_OPTIONS="\"-Xms64M\" \"-Xmx1512M\"" \
 	SYSTEM_LOGO_URL="" \
