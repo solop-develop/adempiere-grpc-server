@@ -270,6 +270,8 @@ public class OrderManagement {
 				if(paymentReferenceAmount.compareTo(Env.ZERO) != 0) {
 					isOpenToRefund = true;
 				}
+				//	Must be validated before complete the order, because it generates the invoice
+				validateWriteOffWithoutPayments(salesOrder, paymentReferences, isOpenToRefund);
 				if(DocumentUtil.isDrafted(salesOrder)) {
 					// In case the Order is Invalid, set to In Progress; otherwise it will not be completed
 					if (salesOrder.getDocStatus().equalsIgnoreCase(MOrder.STATUS_Invalid))  {
@@ -310,6 +312,25 @@ public class OrderManagement {
 		}
 
 		return orderReference.get();
+	}
+
+	/**
+	 * A sales order without any valid payment only can be processed with open balance,
+	 * otherwise the total of the invoice would be adjusted as write off
+	 * @param salesOrder
+	 * @param paymentReferences
+	 * @param isOpenRefund
+	 * @return void
+	 */
+	private static void validateWriteOffWithoutPayments(MOrder salesOrder, List<PO> paymentReferences, boolean isOpenRefund) {
+		if(isOpenRefund
+				|| salesOrder.isReturnOrder()
+				|| salesOrder.getGrandTotal().compareTo(Env.ZERO) == 0
+				|| !paymentReferences.isEmpty()
+				|| MPayment.getOfOrder(salesOrder).stream().anyMatch(payment -> !DocumentUtil.isVoided(payment))) {
+			return;
+		}
+		throw new AdempiereException("@POS.WriteOffNotAllowedByAmount@");
 	}
 
 	public static MOrder createOrderFromOther(int posId, int salesRepresentativeId, int sourceOrderId) {
