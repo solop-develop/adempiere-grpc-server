@@ -92,6 +92,18 @@ service LocationAddressService {
 			}
 		};
 	}
+	// Districts
+	rpc ListDistricts(ListDistrictsRequest) returns (ListDistrictsResponse) {
+		option (google.api.http) = {
+			get: "/fields/location-address/cities/{city_id}/districts"
+		};
+	}
+	// Localities
+	rpc ListLocalities(ListLocalitiesRequest) returns (ListLocalitiesResponse) {
+		option (google.api.http) = {
+			get: "/fields/location-address/districts/{district_id}/localities"
+		};
+	}
 	// Location
 	rpc GetAddress(GetAddressRequest) returns (Address) {
 		option (google.api.http) = {
@@ -150,6 +162,8 @@ message Country {
 	bool is_has_postal_code_additional = 13;
 	string expression_postal_code_additional = 14;
 	bool is_allow_cities_out_of_list = 15;
+	string district_name = 16;
+	string locality_name = 17;
 }
 
 message GetCountryRequest {
@@ -217,6 +231,46 @@ message ListCitiesResponse {
 }
 
 
+// Districts
+message ListDistrictsRequest {
+	string filters = 1;
+	string sort_by = 2;
+	repeated string group_columns = 3;
+	repeated string select_columns = 4;
+	int32 page_size = 5;
+	string page_token = 6;
+	string search_value = 7;
+	// custom filters
+	int32 city_id = 8;
+}
+
+message ListDistrictsResponse {
+	int64 record_count = 1;
+	repeated ListItem districts = 2;
+	string next_page_token = 3;
+}
+
+
+// Localities
+message ListLocalitiesRequest {
+	string filters = 1;
+	string sort_by = 2;
+	repeated string group_columns = 3;
+	repeated string select_columns = 4;
+	int32 page_size = 5;
+	string page_token = 6;
+	string search_value = 7;
+	// custom filters
+	int32 district_id = 8;
+}
+
+message ListLocalitiesResponse {
+	int64 record_count = 1;
+	repeated ListItem localities = 2;
+	string next_page_token = 3;
+}
+
+
 // Address Location
 message Address {
 	int32 id = 1;
@@ -239,6 +293,10 @@ message Address {
 	string longitude = 18;
 	string altitude = 19;
 	string reference = 20;
+	int32 district_id = 21;
+	string district_name = 22;
+	int32 locality_id = 23;
+	string locality_name = 24;
 }
 
 message GetAddressRequest {
@@ -261,6 +319,8 @@ message CreateAddressRequest {
 	string altitude = 13;
 	string reference = 14;
 	string country_code = 15;
+	int32 district_id = 16;
+	int32 locality_id = 17;
 }
 
 message UpdateAddressRequest {
@@ -280,4 +340,7 @@ message UpdateAddressRequest {
 	string altitude = 14;
 	string reference = 15;
 	string country_code = 16;
+	// when it is not sent, the current value of the address is kept
+	optional int32 district_id = 17;
+	optional int32 locality_id = 18;
 }
