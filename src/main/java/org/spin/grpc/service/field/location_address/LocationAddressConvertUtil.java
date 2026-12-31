@@ -19,6 +19,8 @@ import org.compiere.model.MCity;
 import org.compiere.model.MCountry;
 import org.compiere.model.MLocation;
 import org.compiere.model.MRegion;
+import org.compiere.model.PO;
+import org.compiere.model.Query;
 import org.compiere.util.Env;
 import org.compiere.util.Util;
 import org.spin.backend.grpc.field.location_address.Address;
@@ -101,6 +103,16 @@ public class LocationAddressConvertUtil {
 			.setIsAllowCitiesOutOfList(
 				country.isAllowCitiesOutOfList()
 			)
+			.setDistrictName(
+				TextManager.getValidString(
+					country.get_ValueAsString("DistrictName")
+				)
+			)
+			.setLocalityName(
+				TextManager.getValidString(
+					country.get_ValueAsString("LocalityName")
+				)
+			)
 		;
 		return builder;
 	}
@@ -142,6 +154,9 @@ public class LocationAddressConvertUtil {
 				cityName = city.getName();
 			}
 		}
+
+		int districtId = getLevelId(address, LocationAddressLogic.COLUMNNAME_C_District_ID);
+		int localityId = getLevelId(address, LocationAddressLogic.COLUMNNAME_C_Locality_ID);
 
 		builder.setId(
 				address.getC_Location_ID()
@@ -230,8 +245,45 @@ public class LocationAddressConvertUtil {
 					address.getLongitude()
 				)
 			)
+			.setDistrictId(districtId)
+			.setDistrictName(
+				getLevelName(LocationAddressLogic.TABLE_NAME_District, districtId)
+			)
+			.setLocalityId(localityId)
+			.setLocalityName(
+				getLevelName(LocationAddressLogic.TABLE_NAME_Locality, localityId)
+			)
 		;
 
 		return builder;
+	}
+
+
+	private static int getLevelId(MLocation address, String columnName) {
+		if (address.get_ColumnIndex(columnName) < 0) {
+			return 0;
+		}
+		return Math.max(address.get_ValueAsInt(columnName), 0);
+	}
+
+	private static String getLevelName(String tableName, int levelId) {
+		if (levelId <= 0) {
+			return "";
+		}
+		PO level = new Query(
+			Env.getCtx(),
+			tableName,
+			tableName + "_ID = ?",
+			null
+		)
+			.setParameters(levelId)
+			.first()
+		;
+		if (level == null) {
+			return "";
+		}
+		return TextManager.getValidString(
+			level.get_ValueAsString("Name")
+		);
 	}
 }

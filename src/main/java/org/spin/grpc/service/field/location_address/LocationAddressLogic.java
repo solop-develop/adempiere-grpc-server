@@ -3,15 +3,19 @@ package org.spin.grpc.service.field.location_address;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
 
 import org.adempiere.core.domains.models.I_C_City;
 import org.adempiere.core.domains.models.I_C_Country;
+import org.adempiere.core.domains.models.I_C_Location;
 import org.adempiere.core.domains.models.I_C_Region;
 import org.adempiere.exceptions.AdempiereException;
 import org.compiere.model.MCity;
 import org.compiere.model.MCountry;
 import org.compiere.model.MLocation;
 import org.compiere.model.MRegion;
+import org.compiere.model.MTable;
+import org.compiere.model.PO;
 import org.compiere.model.Query;
 import org.compiere.util.CLogger;
 import org.compiere.util.Env;
@@ -26,7 +30,11 @@ import org.spin.backend.grpc.field.location_address.ListCitiesRequest;
 import org.spin.backend.grpc.field.location_address.ListCitiesResponse;
 import org.spin.backend.grpc.field.location_address.ListCountriesRequest;
 import org.spin.backend.grpc.field.location_address.ListCountriesResponse;
+import org.spin.backend.grpc.field.location_address.ListDistrictsRequest;
+import org.spin.backend.grpc.field.location_address.ListDistrictsResponse;
 import org.spin.backend.grpc.field.location_address.ListItem;
+import org.spin.backend.grpc.field.location_address.ListLocalitiesRequest;
+import org.spin.backend.grpc.field.location_address.ListLocalitiesResponse;
 import org.spin.backend.grpc.field.location_address.ListRegionsRequest;
 import org.spin.backend.grpc.field.location_address.ListRegionsResponse;
 import org.spin.backend.grpc.field.location_address.UpdateAddressRequest;
@@ -37,6 +45,11 @@ public class LocationAddressLogic {
 
 	/**	Logger			*/
 	private static CLogger log = CLogger.getCLogger(LocationAddressLogic.class);
+
+	static final String TABLE_NAME_District = "C_District";
+	static final String TABLE_NAME_Locality = "C_Locality";
+	static final String COLUMNNAME_C_District_ID = "C_District_ID";
+	static final String COLUMNNAME_C_Locality_ID = "C_Locality_ID";
 
 	private static MCountry validateAndCountry(int countryId) {
 		if (countryId <= 0) {
@@ -293,6 +306,98 @@ public class LocationAddressLogic {
 	}
 
 
+	/**
+	 * List districts of the parent level
+	 * @param request
+	 * @return
+	 */
+	public static ListDistrictsResponse.Builder listDistricts(ListDistrictsRequest request) {
+		if (request.getCityId() <= 0) {
+			throw new AdempiereException("@FillMandatory@ @C_City_ID@");
+		}
+		ListDistrictsResponse.Builder builder = ListDistrictsResponse.newBuilder();
+		listLevel(TABLE_NAME_District, "C_City_ID", request.getCityId(), request.getSearchValue())
+			.forEach(builder::addDistricts)
+		;
+		return builder.setRecordCount(
+			builder.getDistrictsCount()
+		);
+	}
+
+	/**
+	 * List localities of the parent level
+	 * @param request
+	 * @return
+	 */
+	public static ListLocalitiesResponse.Builder listLocalities(ListLocalitiesRequest request) {
+		if (request.getDistrictId() <= 0) {
+			throw new AdempiereException("@FillMandatory@ @C_District_ID@");
+		}
+		ListLocalitiesResponse.Builder builder = ListLocalitiesResponse.newBuilder();
+		listLevel(TABLE_NAME_Locality, "C_District_ID", request.getDistrictId(), request.getSearchValue())
+			.forEach(builder::addLocalities)
+		;
+		return builder.setRecordCount(
+			builder.getLocalitiesCount()
+		);
+	}
+
+	private static List<ListItem> listLevel(String tableName, String parentColumnName, int parentId, String search) {
+		if (!isWithDistricts()) {
+			return List.of();
+		}
+		String whereClause = parentColumnName + " = ? ";
+		List<Object> parameters = new ArrayList<Object>();
+		parameters.add(parentId);
+
+		// URL decode to change characteres and add search value to filter
+		final String searchValue = TextManager.getValidString(
+			TextManager.getDecodeUrl(search)
+		).strip();
+		if (!Util.isEmpty(searchValue, true)) {
+			whereClause += "AND UPPER(Name) LIKE '%' || UPPER(?) || '%' ";
+			parameters.add(searchValue);
+		}
+		List<PO> levels = new Query(
+			Env.getCtx(),
+			tableName,
+			whereClause,
+			null
+		)
+			.setOnlyActiveRecords(true)
+			.setParameters(parameters)
+			.setOrderBy("Name")
+			.list()
+		;
+		return levels.stream()
+			.map(level -> ListItem.newBuilder()
+				.setId(level.get_ID())
+				.setName(
+					TextManager.getValidString(
+						level.get_ValueAsString("Name")
+					)
+				)
+				.build()
+			)
+			.collect(Collectors.toList())
+		;
+	}
+
+	/** The district and the locality are optional in the dictionary */
+	private static boolean isWithDistricts() {
+		MTable table = MTable.get(Env.getCtx(), I_C_Location.Table_Name);
+		return table.getColumn(COLUMNNAME_C_District_ID) != null
+			&& table.getColumn(COLUMNNAME_C_Locality_ID) != null
+		;
+	}
+
+	private static void setLevel(MLocation address, String columnName, int levelId) {
+		if (address.get_ColumnIndex(columnName) >= 0) {
+			address.set_ValueOfColumn(columnName, levelId > 0 ? levelId : null);
+		}
+	}
+
+
 	public static MLocation validateAndGetAddress(int addressId) {
 		if (addressId <= 0) {
 			throw new AdempiereException("@FillMandatory@ @C_Location_ID@");
@@ -335,6 +440,8 @@ public class LocationAddressLogic {
 				request.getCityId()
 			);
 		}
+		setLevel(address, COLUMNNAME_C_District_ID, request.getDistrictId());
+		setLevel(address, COLUMNNAME_C_Locality_ID, request.getLocalityId());
 		if (!Util.isEmpty(request.getCity(), true)) {
 			address.setCity(
 				request.getCity()
@@ -413,6 +520,12 @@ public class LocationAddressLogic {
 		address.setC_City_ID(
 			request.getCityId()
 		);
+		if (request.hasDistrictId()) {
+			setLevel(address, COLUMNNAME_C_District_ID, request.getDistrictId());
+		}
+		if (request.hasLocalityId()) {
+			setLevel(address, COLUMNNAME_C_Locality_ID, request.getLocalityId());
+		}
 		address.setCity(
 			request.getCity()
 		);

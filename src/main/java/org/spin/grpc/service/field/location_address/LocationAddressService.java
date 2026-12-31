@@ -24,6 +24,10 @@ import org.spin.backend.grpc.field.location_address.ListCitiesRequest;
 import org.spin.backend.grpc.field.location_address.ListCitiesResponse;
 import org.spin.backend.grpc.field.location_address.ListCountriesRequest;
 import org.spin.backend.grpc.field.location_address.ListCountriesResponse;
+import org.spin.backend.grpc.field.location_address.ListDistrictsRequest;
+import org.spin.backend.grpc.field.location_address.ListDistrictsResponse;
+import org.spin.backend.grpc.field.location_address.ListLocalitiesRequest;
+import org.spin.backend.grpc.field.location_address.ListLocalitiesResponse;
 import org.spin.backend.grpc.field.location_address.ListRegionsRequest;
 import org.spin.backend.grpc.field.location_address.ListRegionsResponse;
 import org.spin.backend.grpc.field.location_address.LocationAddressServiceGrpc.LocationAddressServiceImplBase;
@@ -113,6 +117,48 @@ public class LocationAddressService extends LocationAddressServiceImplBase {
 	public void listCities(ListCitiesRequest request, StreamObserver<ListCitiesResponse> responseObserver) {
 		try {
 			ListCitiesResponse.Builder entityValueList = LocationAddressLogic.listCities(
+				request
+			);
+			responseObserver.onNext(entityValueList.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.severe(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+
+	@Override
+	public void listDistricts(ListDistrictsRequest request, StreamObserver<ListDistrictsResponse> responseObserver) {
+		try {
+			ListDistrictsResponse.Builder entityValueList = LocationAddressLogic.listDistricts(
+				request
+			);
+			responseObserver.onNext(entityValueList.build());
+			responseObserver.onCompleted();
+		} catch (Exception e) {
+			log.severe(e.getLocalizedMessage());
+			e.printStackTrace();
+			responseObserver.onError(
+				Status.INTERNAL
+					.withDescription(e.getLocalizedMessage())
+					.withCause(e)
+					.asRuntimeException()
+			);
+		}
+	}
+
+
+	@Override
+	public void listLocalities(ListLocalitiesRequest request, StreamObserver<ListLocalitiesResponse> responseObserver) {
+		try {
+			ListLocalitiesResponse.Builder entityValueList = LocationAddressLogic.listLocalities(
 				request
 			);
 			responseObserver.onNext(entityValueList.build());

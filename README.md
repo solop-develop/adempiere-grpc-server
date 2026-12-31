@@ -33,9 +33,9 @@ For recreate stub class you must have follow:
 - [Maven](https://search.maven.org/)
 - Also you can see it: [gRPC-Java](https://grpc.io/docs/quickstart/java.html)
 - [Complete Java Documentation](https://grpc.io/docs/tutorials/basic/java.html)
-After installed it just go to source code folder an run it:
+After installed it just go to source code folder and run it:
 
-## Runing as development
+## Running as development
 ### Clean
 ```shell
 gradle clean
@@ -51,7 +51,7 @@ gradle run
 gradle run --args="'resources/standalone.yaml'"
 ```
 
-## Runing Server
+## Running Server
 The server can be running as java class. See it: **org.spin.server.AllInOneServices**
 Don't forgive that for run server you need set `yaml` file line is `/resources` folder.
 
